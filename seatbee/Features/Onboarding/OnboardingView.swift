@@ -566,7 +566,7 @@ struct OnboardingView: View {
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 14, weight: .semibold))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Upload CSV or Excel")
+                        Text("Upload CSV")
                             .font(SBFont.bodySemibold)
                         Text("Joy, Zola, The Knot, Eventbrite, generic CSV")
                             .font(SBFont.caption)

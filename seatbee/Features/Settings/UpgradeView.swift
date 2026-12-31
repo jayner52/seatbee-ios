@@ -362,6 +362,9 @@ struct UpgradeView: View {
                         )
                         .frame(height: 56)
                         .offset(x: shimmerOffset)
+                        // Only the shimmer: a repeating withAnimation also catches
+                        // whatever else is being laid out, and it never settles.
+                        .animation(.linear(duration: 2.5).repeatForever(autoreverses: false), value: shimmerOffset)
                         .mask(RoundedRectangle(cornerRadius: 16).frame(height: 56))
                 }
 
@@ -620,9 +623,7 @@ struct UpgradeView: View {
     // MARK: - Shimmer Animation
 
     private func startShimmer() {
-        withAnimation(.linear(duration: 2.5).repeatForever(autoreverses: false)) {
-            shimmerOffset = 400
-        }
+        shimmerOffset = 400
     }
 }
 

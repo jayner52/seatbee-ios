@@ -1011,7 +1011,7 @@ struct GuestsView: View {
         case Self.filterAll:
             break
         case Self.filterUnseated:
-            result = result.filter { assignedTable(for: $0) == nil }
+            result = result.filter { $0.rsvp != .no && assignedTable(for: $0) == nil }
         case Self.filterDietary:
             result = result.filter { g in
                 (g.dietaryTags?.isEmpty == false) ||
@@ -1060,7 +1060,7 @@ struct GuestsView: View {
     private var unseatedCount: Int {
         guard let plan else { return 0 }
         let seated = Set(plan.tables.flatMap { $0.assignments.keys })
-        return plan.guests.filter { !seated.contains($0.id) }.count
+        return plan.guests.filter { $0.rsvp != .no && !seated.contains($0.id) }.count
     }
 
     private var rsvpCount: Int {

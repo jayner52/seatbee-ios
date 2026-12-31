@@ -69,7 +69,7 @@ struct CSVImportSheet: View {
                         Text("Import Guest List")
                             .font(SBFont.displayLarge)
                             .foregroundStyle(Color.sbCharcoal)
-                        Text("Import from CSV, Excel, or paste from Joy, Zola, The Knot, and more.")
+                        Text("Import a CSV, or paste from Joy, Zola, The Knot, and more. Using Excel or Numbers? Save as CSV first.")
                             .font(SBFont.bodySmall)
                             .foregroundStyle(Color.sbWarm)
                     }
@@ -85,7 +85,7 @@ struct CSVImportSheet: View {
                             Image(systemName: "tray.and.arrow.down")
                                 .font(.system(size: 14, weight: .semibold))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Upload CSV or Excel")
+                                Text("Upload CSV")
                                     .font(SBFont.bodySemibold)
                                 Text("Joy, Zola, The Knot, Eventbrite, generic CSV")
                                     .font(SBFont.caption)

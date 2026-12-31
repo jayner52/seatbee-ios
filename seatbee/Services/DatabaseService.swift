@@ -7,12 +7,16 @@ final class DatabaseService {
 
     // MARK: - Analytics
 
+    /// One per launch. The table refuses rows without it.
+    private static let analyticsSession = "ios-" + UUID().uuidString
+
     private struct PaywallEventInsert: Encodable {
         struct EventData: Encodable {
             let platform: String
             let trigger: String
             let tier: String
         }
+        let session_id: String
         let event_name: String
         let event_data: EventData
         let user_id: UUID?
@@ -25,6 +29,7 @@ final class DatabaseService {
     func logPaywallShown(trigger: String, tier: String) async {
         let userId = try? await client.auth.session.user.id
         let payload = PaywallEventInsert(
+            session_id: Self.analyticsSession,
             event_name: "paywall_shown",
             event_data: .init(platform: "ios", trigger: trigger, tier: tier),
             user_id: userId

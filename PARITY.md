@@ -54,8 +54,8 @@ Each entity has a defined schema — see "Field reference" below.
 ### iOS round-trip flow (post-fix)
 
 1. **Read.** `DatabaseService.fetchPlans` queries Supabase → array of `SeatingPlanDTO` → `toDomain()` builds a `SeatingPlan`. The DTO struct includes every field the web persists. Fields iOS doesn't model in its domain layer (categories, parties, groups, floorPlanImage) are stored as raw arrays on `SeatingPlan` (`rawCategories`, `rawParties`, `rawGroups`, `rawFloorPlanImage`, `rawFloorPlanOpacity`).
-2. **Edit in memory.** User moves a table, edits a rule, adds a guest — domain mutations. The raw passthrough arrays are never modified during normal iOS use, so they survive untouched.
-3. **Write.** `SeatingPlan.toPlanData()` serializes the full domain model into a `PlanDataDTO`. Modeled fields come from the domain object; unmodeled fields come from the raw arrays. `DatabaseService.savePlanData` writes this back to Supabase.
+2. **Edit in memory.** Domain mutations on a copy tagged with a `syncToken`, which remembers how iOS first saw that copy.
+3. **Write (iOS 1.10+).** `PlanSync` encodes the plan with `toPlanData()`, works out what changed since the load, and applies only that to the newest stored `data` (`PlanMerge`). Fields iOS has never heard of survive, and so do edits made elsewhere meanwhile. The write is conditional on `updated_at`; if the row moved, it refetches and merges again. Saves run one at a time per plan; failures are kept, retried and shown. **iOS 1.9 and earlier overwrite all of `data`.**
 4. **Web reads.** Existing rendering works because every field is still present.
 
 ### Defensive layers (belt + suspenders)
@@ -200,15 +200,15 @@ Note: Groups use `members`, parties use `guestIds`. They are different concepts.
 
 iOS doesn't model Group at all in the domain layer — preserved via `SeatingPlan.rawGroups`.
 
-### `assignments`
+### `assignments` and `seatOrders`
 
-Map of `guestId → { tableId, seatIndex }`. iOS deconstructs this on read (assigning each guest to their table) and reconstructs it on save.
+`assignments` is a flat map `guestId → tableId`. The seat is the guest's index in `seatOrders[tableId]` (`guestId|null`, length = seats). iOS 1.10+ reads and writes both; 1.9 and earlier ignore `seatOrders`. (Very old iOS saves hold `{ tableId, seatIndex }` in `assignments`; iOS still reads those.)
 
 ### Plan-level passthrough
 
 `floorPlanImage` (base64 string), `floorPlanOpacity` (number, 0-1) — preserved on iOS via `rawFloorPlanImage` / `rawFloorPlanOpacity`.
 
-`genResults` is intentionally not preserved — it's recomputable from "Generate Seating" and writing stale results is worse than recomputing.
+iOS removes `genResults` and `aiAnalysis` when guests, seating or rules change, because the stored score would be out of date.
 
 ---
 
@@ -242,6 +242,7 @@ Map of `guestId → { tableId, seatIndex }`. iOS deconstructs this on read (assi
 
 | Date | Gap | Closed by |
 |---|---|---|
+| 2026-12-31 | iOS saves dropped fields its DTOs don't know, overwrote newer web edits, and ignored seat positions; switching rooms kept the previous room's walls; imported categories and parties weren't linked. | iOS 1.10 (`jayne/ios-audit`): `PlanMerge`, `PlanSync`, `SeatingPlan.switchRoom`, `GuestImport`. No data-shape change. Spreadsheets and Canva files come from `Services/ExportData.swift`, a port of web's `src/lib/exportData.js`: change both together. |
 | 2026-12-30 | iOS typed rules had no `create_party` or `seat_adjacent`, dropped unusable wishes silently, and wrote Seat Together rules without a `groups[]` entry (invisible in web's Seat Together section). No data-shape change. | iOS PR `jayne/nl-rules-parties`: prompt copied from web; `AIService.validateProposedRules` / `applyProposedRules` mirror web `src/lib/nlRules.js` (edit both together); Rules screen gains a "Next to Each Other" section. |
 | 2026-07-15 | iOS had no natural-language rule authoring (web's "Describe your rules" AI box, `src/lib/ai.js parseRulesFromText` + `src/App.jsx validateProposed`). No shape gap — `SeatingRule` already carried all fields — but the feature itself was web-only. | iOS PR `jayne/nl-rules` — `NLRulesSheet` + `AIService.parseRulesFromText`/`validateProposedRules`. **System prompt + validation are verbatim ports; web `src/lib/ai.js parseRulesFromText` is the source of truth — edit both together.** Rule values written match web exactly (`source:'ai'`, weight clamp w/ hard?100:60 default, desc ≤80ch, must_table forced hard/100, must_not writes sideA+sideB+combined guests, category rules `guests: []`). |
 | 2026-12-30 | Resizing a room on iOS left a custom outline at its old size, reset a reshaped preset to the plain shape, never moved labelled areas, and rounded the size just by tapping Apply. | iOS `Services/RoomResize.swift`, mirrors web `resizeRoom` + `isPresetOutline`. |
@@ -293,13 +294,13 @@ These are paper cuts in iOS UX that don't risk data loss. Listed in priority ord
 
 | Priority | Gap | Notes |
 |---|---|---|
+| LOW | iOS lacks some web features | Found in the 2026-12-31 audit: guest QR toggles for venue objects and seat number, reading Excel files on import, extra Canva place card options, 3D room preview. Settings made on web are kept. |
 | MEDIUM | iOS Party model authoring (full Party object editing with priority/color/etc.) | Round-trip preserved via `rawParties`. iOS currently treats parties as `guest.party: String?` only — can read/preserve full objects, not author them. |
 | MEDIUM | `Guest.accessibility` type mismatch (web boolean vs iOS String?) | Both sides round-trip independently, but the type semantics differ. Decide which wins (probably web boolean since it's older). |
 | LOW | RoomObject icon/category/isObstacle UI on iOS | Round-trip preserved. iOS doesn't yet display the icon catalog or surface obstacle warnings. |
-| HIGH | iOS saves drop fields its DTOs don't know | Found 2026-12-30. Missing from `TableDTO`: `seatingLayout`, `seatArc`, `seatFlip`. From `GuestDTO`: `partyId`, `linkedTo`, `mealRaw`, `company`. From `EventDataDTO`: `planMode`, `floorPlanAnalysis`, `floorPlanFrame` (harmless: web falls back). From `PlanDataDTO`: `_meta`. Any iOS save rewrites `data` without them, so e.g. a half-round or banquet table made on web goes back to the default layout. Fix: carry them through untouched (touches `Models/`, so coordinate first). |
 | LOW | `SeatTable.seatingLayout` field not on iOS | Web supports `seatingLayout: 'all' \| 'banquet'` for rect tables to drive 4-side or banquet seat layouts. iOS DTO/model doesn't have the field, so it's dropped on iOS save → web, and the iOS edit drawer can't surface "All Sides" / "Banquet" buttons. Adding requires `Models/SeatingPlan.swift` change (high-risk file — coordinate with Shayan). |
 | LOW | `genResults` preservation | Intentional skip. Recomputable. |
-| LOW | Round-table seat placement: Half / Quarter on web, not on iOS | Web's edit-table panel offers "All Around / Half / Quarter" placement for round tables (controls how seats distribute around the perimeter). iOS only supports "All Around" (default) for round tables — no half/quarter UI. The setting (`seatArc`) is lost on any iOS save; see the HIGH row above. Defer until users ask. |
+| LOW | Round-table seat placement: Half / Quarter on web, not on iOS | Web's edit-table panel offers "All Around / Half / Quarter" placement for round tables (controls how seats distribute around the perimeter). iOS only supports "All Around" (default) for round tables — no half/quarter UI. iOS 1.10+ keeps the setting (`seatArc`). Defer until users ask. |
 | MEDIUM | Onboarding: Corporate event flow not on iOS | Web onboarding (App.jsx OnboardingWizard) supports `corporate` event type with subtype picker (gala / networking / conference / 7 more), single vs multi-company mode, seating strategy (by_company vs mix_companies), sponsor/VIP company selection, and a Step 7 "corporate review" of detected companies/departments/VIPs from the CSV. iOS onboarding currently supports `wedding` and `celebration` only. To add: branch step 1 by event type, add corporate-specific fields, port the auto-tag-from-CSV logic for VIPs and company groupings. |
 | MEDIUM | Onboarding: Floor plan upload not in iOS onboarding | Web onboarding has a Step 4 (room setup with floor plan upload) and Step 5 (3-phase trace → scale → label of room polygon). iOS has the equivalent UI in `RoomSetupSheet` (accessible from canvas after plan creation), but it's not wired into the onboarding flow as an inline step. Users currently default to a generic rectangular room and customise after creation. To add: surface RoomSetupSheet as an optional Step 3 of onboarding. |
 | MEDIUM | Onboarding: Crowdsourcing room-details form | Web onboarding's Step 4 has an optional collapsed form to capture venue room name, capacity, and feature flags (dance floor, bar, pillars, outdoor, high ceilings, sound system, etc.) used to grow the venue-database inventory. iOS doesn't ask any of this. **Important for Jayne's longer-term goal of building a venue floor-plan inventory.** Add as a Phase 2 onboarding feature once iOS has Place ID storage. |
