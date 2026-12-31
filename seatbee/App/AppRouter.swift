@@ -33,6 +33,9 @@ struct AppRouter: View {
             // Custom tab bar pinned to bottom
             SBTabBar(selectedTab: $state.selectedTab)
 
+            SaveStatusBanner(status: appState.database.sync.status) { appState.database.sync.retryNow() }
+                .frame(maxHeight: .infinity, alignment: .top)
+
             // Spotlight tour overlay (renders ON TOP of real UI)
             if state.showSpotlightTour {
                 SpotlightTourOverlay(

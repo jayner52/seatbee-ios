@@ -161,7 +161,6 @@ private struct SamplePlan: Decodable {
             rawGroups: nil,
             rawFloorPlanImage: nil,
             rawFloorPlanOpacity: nil,
-            rawSeatOrders: nil,
             rawGuestQR: nil
         )
     }

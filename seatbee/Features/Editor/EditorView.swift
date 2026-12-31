@@ -1311,7 +1311,7 @@ struct EditorView: View {
     // tables can live at completely different coordinates.
     private func switchToRoom(_ roomId: String) {
         guard var p = appState.activePlan, p.activeRoomId != roomId else { return }
-        p.activeRoomId = roomId
+        p.switchRoom(to: roomId)
         appState.activePlan = p
         fitToken &+= 1
         HapticEngine.selection()
