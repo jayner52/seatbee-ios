@@ -825,6 +825,9 @@ struct PartiesSheet: View {
         }
         raw.removeAll { ($0["id"]?.value as? String) == id }
         p.rawParties = raw
+        // Its linked rule goes too, or the guests stay locked together by a
+        // rule no screen shows. Same as RulesView.deleteParty and web.
+        p.rules.removeAll { $0.partyId == id }
         for i in p.guests.indices where memberIds.contains(p.guests[i].id) {
             p.guests[i].party = nil
         }
