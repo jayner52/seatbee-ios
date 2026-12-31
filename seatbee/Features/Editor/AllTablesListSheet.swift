@@ -21,6 +21,12 @@ struct AllTablesListSheet: View {
         Dictionary(uniqueKeysWithValues: (appState.activePlan?.guests ?? []).map { ($0.id, $0) })
     }
 
+    /// Guests still waiting for a seat; people who declined don't need one.
+    private var unseatedCount: Int {
+        let seated = Set((appState.activePlan?.tables ?? []).flatMap { $0.assignments.keys })
+        return (appState.activePlan?.guests ?? []).filter { $0.rsvp != .no && !seated.contains($0.id) }.count
+    }
+
     private var totalSeated: Int {
         tables.reduce(0) { $0 + $1.assignments.count }
     }
@@ -75,7 +81,7 @@ struct AllTablesListSheet: View {
                 Divider()
                 summaryStat(value: totalSeated, label: "Seated")
                 Divider()
-                summaryStat(value: max(0, (appState.activePlan?.guests.count ?? 0) - totalSeated), label: "Unseated")
+                summaryStat(value: unseatedCount, label: "Unseated")
             }
             .padding(.vertical, 4)
         }
