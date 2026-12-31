@@ -182,16 +182,24 @@ final class StoreKitService {
 
     func restorePurchases() async {
         isLoading = true
+        purchaseError = nil
         do {
             try await AppStore.sync()
             // Check current entitlements — this covers both legacy one-time
             // passes still in the user's history AND the active subscription.
             await refreshSubscriptionEntitlement()
+            var found = 0, stored = 0
             for await result in Transaction.currentEntitlements {
                 if let transaction = try? checkVerified(result) {
+                    found += 1
                     purchasedProductIDs.insert(transaction.productID)
-                    await verifyWithServer(transaction: transaction, productID: transaction.productID)
+                    if await verifyWithServer(transaction: transaction, productID: transaction.productID) { stored += 1 }
                 }
+            }
+            if found == 0 {
+                purchaseError = "No purchases to restore on this Apple Account."
+            } else if stored < found {
+                purchaseError = "We found your purchase but couldn't switch it on. Check your connection and try again."
             }
             print("[StoreKit] Restore complete. \(purchasedProductIDs.count) products restored.")
         } catch {
@@ -225,9 +233,8 @@ final class StoreKitService {
     private func listenForTransactions() -> Task<Void, Never> {
         Task.detached {
             for await result in Transaction.updates {
-                if let transaction = try? self.checkVerified(result) {
-                    await self.verifyWithServer(transaction: transaction, productID: transaction.productID)
-                    await transaction.finish()
+                if let transaction = try? await self.checkVerified(result) {
+                    await self.record(transaction)
                     await MainActor.run {
                         self.purchasedProductIDs.insert(transaction.productID)
                     }
@@ -238,6 +245,21 @@ final class StoreKitService {
                     }
                 }
             }
+        }
+    }
+
+    /// Finishing tells Apple never to send this purchase again, so only do it
+    /// once our server has it (or Apple has refunded it).
+    private func record(_ transaction: Transaction) async {
+        let stored = await verifyWithServer(transaction: transaction, productID: transaction.productID)
+        if stored || transaction.revocationDate != nil { await transaction.finish() }
+    }
+
+    /// Retry purchases our server hasn't recorded, e.g. after a dropped
+    /// connection or one approved while signed out.
+    func recordUnfinished() async {
+        for await result in Transaction.unfinished {
+            if let transaction = try? checkVerified(result) { await record(transaction) }
         }
     }
 

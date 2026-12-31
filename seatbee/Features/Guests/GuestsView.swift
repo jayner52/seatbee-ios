@@ -382,7 +382,7 @@ struct GuestsView: View {
     /// duplicates, same as web.
     private func commitPasteParsed() {
         guard var plan = appState.activePlan, !pasteParsed.isEmpty else { return }
-        plan.guests.append(contentsOf: pasteParsed)
+        plan.addImported(pasteParsed)
         appState.activePlan = plan
         let snap = plan
         Task { try? await appState.database.savePlanData(plan: snap) }

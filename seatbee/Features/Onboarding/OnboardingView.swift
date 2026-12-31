@@ -1400,7 +1400,7 @@ struct OnboardingView: View {
         }
         defer { url.stopAccessingSecurityScopedResource() }
         do {
-            let text = try String(contentsOf: url, encoding: .utf8)
+            let text = try GuestCSVParser.readText(from: url)
             let result = GuestCSVParser.parse(text)
             if let err = result.error {
                 csvImportError = err
@@ -1416,7 +1416,7 @@ struct OnboardingView: View {
                 expectedGuests = max(expectedGuests, result.guests.count)
             }
         } catch {
-            csvImportError = "Couldn't read file: \(error.localizedDescription)"
+            csvImportError = error.localizedDescription
         }
     }
 
@@ -1470,6 +1470,7 @@ struct OnboardingView: View {
                 plan.hasSweetheartTable = eventType == .wedding && includeSweetheartTable
                 plan.rules = buildInitialRules(coupleAutoGuests: coupleAutoGuests)
                 plan.rawCategories = defaultCategoriesAsRaw(for: eventType)
+                plan.linkImported(Set(detectedGuests.map(\.id)))
                 if let img = floorPlanImage,
                    let png = img.pngData() {
                     let b64 = png.base64EncodedString()

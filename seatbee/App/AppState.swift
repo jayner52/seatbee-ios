@@ -59,6 +59,8 @@ final class AppState {
     let database = DatabaseService()
     let ai = AIService()
     let seat = SeatService()
+    /// One for the whole app: purchases can arrive with the upgrade screen closed.
+    let storeKit = StoreKitService()
     let undoManager = SBUndoManager()
 
     // Subscription state (2026-05-28 pricing migration). Source of truth is
@@ -122,6 +124,7 @@ final class AppState {
         guard auth.isAuthenticated else { return }
         database.sync.retryNow()
         if activePlan?.isDemo == false { await refreshActivePlan() }
+        await refreshSubscription()
     }
 
     /// Re-fetch the active plan from Supabase so tier/expiry
@@ -152,6 +155,7 @@ final class AppState {
         }
         loadingSubscription = true
         defer { loadingSubscription = false }
+        await storeKit.recordUnfinished()
         do {
             userSubscription = try await database.fetchUserSubscription()
             subscriptionLastFetched = Date()

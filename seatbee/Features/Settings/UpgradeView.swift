@@ -16,7 +16,7 @@ struct UpgradeView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State private var storeKit = StoreKitService()
+    private var storeKit: StoreKitService { appState.storeKit }
     @State private var isPurchasing = false
     @State private var showSuccess = false
     @State private var shimmerOffset: CGFloat = -200
@@ -120,6 +120,7 @@ struct UpgradeView: View {
             if showSuccess { successOverlay }
         }
         .onAppear {
+            storeKit.purchaseError = nil
             withAnimation(.easeOut(duration: 0.6).delay(0.1)) {
                 appearAnimation = true
             }
@@ -531,6 +532,14 @@ struct UpgradeView: View {
                 .foregroundStyle(Color.sbWarm2)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
+
+            // App Store 3.1.2: both links must be beside the subscription.
+            HStack(spacing: 16) {
+                Link("Terms of Use", destination: URL(string: "https://www.seatbee.app/terms")!)
+                Link("Privacy Policy", destination: URL(string: "https://www.seatbee.app/privacy")!)
+            }
+            .font(SBFont.inter(12, weight: .medium))
+            .foregroundStyle(Color.sbWarm)
         }
     }
 

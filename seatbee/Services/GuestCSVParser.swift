@@ -24,15 +24,13 @@ enum GuestCSVParser {
     /// names (caller can convert to Party objects), dietary tags are
     /// inferred from the dietary free-text column.
     static func parse(_ text: String) -> Result {
-        let lines = text
-            .components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard lines.count > 1 else {
+        let rows = parseRows(text)
+        guard rows.count > 1 else {
             return Result(guests: [], detectedPlatform: "Unknown", error: "File appears empty or has no data rows")
         }
 
         // Platform detection — driven by header-row keyword sniffing.
-        let header = lines[0].lowercased()
+        let header = rows[0].joined(separator: ",").lowercased()
         let platform: String
         if header.contains("party") && header.contains("tags") && header.contains("rsvp status") {
             platform = "Joy (WithJoy)"
@@ -46,12 +44,19 @@ enum GuestCSVParser {
             platform = "Generic CSV"
         }
 
-        let headerCols = parseRow(lines[0])
-        func find(_ needles: [String]) -> Int? {
-            headerCols.firstIndex { col in
-                let lc = col.lowercased()
-                return needles.contains { lc.contains($0) }
+        let headerCols = rows[0]
+        // Exports covering several events name columns "Wedding Day - RSVP";
+        // the wedding's own column wins. Survey questions aren't guest details.
+        func eventPrefix(_ col: String) -> String? {
+            col.range(of: " - ").map { col[..<$0.lowerBound].lowercased() }
+        }
+        func isQuestion(_ col: String) -> Bool { eventPrefix(col) == nil && (col.contains("?") || col.count > 50) }
+        func find(_ needles: [String], not excluded: [String] = []) -> Int? {
+            let hits = headerCols.indices.filter { i in
+                let lc = headerCols[i].lowercased()
+                return !isQuestion(lc) && needles.contains { lc.contains($0) } && !excluded.contains { lc.contains($0) }
             }
+            return hits.first { eventPrefix(headerCols[$0])?.contains("wedding") == true } ?? hits.first
         }
         // Split first/last name columns (web's downloadable templates use
         // these). When both exist we concatenate; otherwise fall back to a
@@ -63,21 +68,11 @@ enum GuestCSVParser {
                 return tokens.contains(lc)
             }
         }
-        let firstNameIdx  = findExact(["first name", "firstname", "first", "given name"])
-        let lastNameIdx   = findExact(["last name", "lastname", "last", "surname", "family name"])
-        // The fallback single name index excludes the first/last splits so
-        // we don't accidentally treat "First Name" as the full name.
-        let nameIdx: Int = {
-            if let f = firstNameIdx { _ = f } // referenced to silence unused-let in closures
-            let candidate = headerCols.firstIndex { col in
-                let lc = col.lowercased()
-                let lcTrim = lc.trimmingCharacters(in: .whitespaces)
-                let isSplit = ["first name","firstname","first","given name",
-                               "last name","lastname","last","surname","family name"].contains(lcTrim)
-                return !isSplit && (lc.contains("name") || lc.contains("guest"))
-            }
-            return candidate ?? 0
-        }()
+        let firstNameIdx  = findExact(["first name", "firstname", "first", "given name"]) ?? find(["first name"])
+        let lastNameIdx   = findExact(["last name", "lastname", "last", "surname", "family name"]) ?? find(["last name"])
+        let nameIdx = findExact(["name", "full name", "guest name", "guest"])
+            ?? find(["name", "guest"], not: ["first", "last", "party", "household", "group", "family", "table", "company", "event", "plus", "+1", "number"])
+            ?? 0
         let emailIdx      = find(["email", "e-mail", "e mail"])
         let sideIdx       = find(["side"])
         let mealIdx       = find(["meal", "entree", "entrée", "dinner choice", "food choice", "dinner selection"])
@@ -86,7 +81,8 @@ enum GuestCSVParser {
         let dietaryIdx    = find(["dietary", "allergies", "allergy", "restrictions"])
         let rsvpIdx       = find(["rsvp", "attending", "attendance", "response"])
         let categoryIdx   = find(["tag", "categor", "groups"])
-        let partyIdx      = find(["party", "household"])
+        let partyIdx      = findExact(["party", "party name", "party/group", "household", "group name", "family group"])
+            ?? find(["party", "household"], not: ["wedding party", "size", "number", "count"])
         let vipIdx        = find(["vip"])
         let childIdx      = find(["child", "kid", "minor", "youth"])
         let highChairIdx  = find(["high chair", "highchair", "high-chair"])
@@ -95,8 +91,7 @@ enum GuestCSVParser {
 
         var guests: [Guest] = []
 
-        for line in lines.dropFirst() {
-            let cols = parseRow(line)
+        for cols in rows.dropFirst() {
             // Resolve name from First+Last when both are present, otherwise
             // from the single Name column.
             let resolvedFirst = colValue(firstNameIdx, cols)
@@ -122,12 +117,7 @@ enum GuestCSVParser {
                 return .none
             }()
 
-            let rsvp: Guest.RSVPStatus = {
-                guard let r = colValue(rsvpIdx, cols)?.lowercased() else { return .unknown }
-                if r.contains("yes") || r.contains("accept") || r.contains("attending") { return .yes }
-                if r.contains("no")  || r.contains("decline") { return .no }
-                return .pending
-            }()
+            let rsvp = colValue(rsvpIdx, cols).map(rsvpStatus) ?? .unknown
 
             let categories = colValue(categoryIdx, cols)?
                 .split(separator: ",")
@@ -199,12 +189,12 @@ enum GuestCSVParser {
     // shape.
 
     static func parseFlexible(_ text: String) -> Result {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(byteOrderMark))
         guard !trimmed.isEmpty else {
             return Result(guests: [], detectedPlatform: "", error: nil)
         }
         let firstLine = (trimmed.components(separatedBy: .newlines).first ?? "").lowercased()
-        let looksLikeCSV = firstLine.contains(",") && (
+        let looksLikeCSV = [",", "\t", ";"].contains(where: firstLine.contains) && (
             firstLine.contains("name") || firstLine.contains("email") ||
             firstLine.contains("guest") || firstLine.contains("rsvp")
         )
@@ -219,9 +209,10 @@ enum GuestCSVParser {
     /// `dietary`. Names without a space land in `firstName`.
     private static func parsePlainTextLines(_ text: String) -> Result {
         var guests: [Guest] = []
-        for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        for (i, rawLine) in text.components(separatedBy: .newlines).enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespaces.union(byteOrderMark))
             if line.isEmpty { continue }
+            if i == 0, ["name", "names", "guest", "guests", "guest name", "full name"].contains(line.lowercased()) { continue }
             let parts = line.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
             guard let name = parts.first, !name.isEmpty else { continue }
             var dietary: String? = nil
@@ -323,23 +314,71 @@ enum GuestCSVParser {
 
     // MARK: - Helpers
 
-    /// Splits a single CSV row honouring quoted fields containing commas.
-    static func parseRow(_ line: String) -> [String] {
-        var result: [String] = []
-        var current = ""
-        var inQuotes = false
-        for char in line {
-            if char == "\"" {
-                inQuotes.toggle()
-            } else if char == "," && !inQuotes {
-                result.append(current)
-                current = ""
-            } else {
-                current.append(char)
+    /// Excel starts its UTF-8 files with this invisible character. Left in, it
+    /// becomes part of the first column's name.
+    private static let byteOrderMark = CharacterSet(charactersIn: "\u{FEFF}")
+
+    enum FileError: LocalizedError {
+        case excel, unreadable
+        var errorDescription: String? {
+            switch self {
+            case .excel: return "That's an Excel or Numbers file. Save it as CSV first, then choose the CSV here."
+            case .unreadable: return "We couldn't read that file. Try saving it as CSV again."
             }
         }
-        result.append(current)
-        return result
+    }
+
+    /// Reads a guest list file, including older Windows Excel encodings.
+    static func readText(from url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        if data.starts(with: [0x50, 0x4B]) || data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { throw FileError.excel }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]), let text = String(data: data, encoding: .utf16) { return text }
+        for encoding in [String.Encoding.utf8, .windowsCP1252, .isoLatin1] {
+            if let text = String(data: data, encoding: encoding) { return text }
+        }
+        throw FileError.unreadable
+    }
+
+    /// Splits text into rows and cells. Quoted cells may hold commas, line
+    /// breaks and doubled quotes. Commas, tabs or semicolons all work.
+    static func parseRows(_ text: String) -> [[String]] {
+        let text = text.trimmingCharacters(in: byteOrderMark)
+        let first = text.prefix { !$0.isNewline }
+        let separator = [Character(","), "\t", ";"].max { a, b in
+            first.filter { $0 == a }.count < first.filter { $0 == b }.count
+        }!
+        var rows: [[String]] = [], row: [String] = [], cell = ""
+        var quoted = false
+        var chars = Array(text)[...]
+        func isBlank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
+        func endRow() {
+            row.append(cell); cell = ""
+            if !row.allSatisfy(isBlank) { rows.append(row) }
+            row = []
+        }
+        while let c = chars.popFirst() {
+            if quoted {
+                if c != "\"" { cell.append(c) }
+                else if chars.first == "\"" { cell.append(c); chars.removeFirst() }
+                else { quoted = false }
+            } else if c == "\"", isBlank(cell) { quoted = true; cell = "" }
+            else if c == separator { row.append(cell); cell = "" }
+            else if c.isNewline { endRow() }
+            else { cell.append(c) }
+        }
+        endRow()
+        return rows
+    }
+
+    /// "Not attending" contains "attending" and "unknown" contains "no", so
+    /// check refusals first and only as whole answers.
+    static func rsvpStatus(_ raw: String) -> Guest.RSVPStatus {
+        let r = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").trimmingCharacters(in: .whitespaces)
+        let refusals = ["decline", "regret", "not attending", "not coming", "can't", "cannot", "won't", "unable"]
+        if ["no", "n", "false", "0"].contains(r) || r.hasPrefix("no,") || refusals.contains(where: r.contains) { return .no }
+        if r.hasPrefix("not ") || r.hasPrefix("no ") || r.contains("unconfirmed") { return .pending }
+        if ["y", "true", "1"].contains(r) || ["yes", "accept", "attending", "confirmed", "coming", "count me in"].contains(where: r.contains) { return .yes }
+        return .pending
     }
 
     private static func colValue(_ idx: Int?, _ row: [String]) -> String? {
