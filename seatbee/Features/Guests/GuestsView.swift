@@ -968,10 +968,7 @@ struct GuestsView: View {
 
     private func deleteGuest(_ guest: Guest) {
         guard var plan = appState.activePlan else { return }
-        plan.guests.removeAll { $0.id == guest.id }
-        for i in plan.tables.indices {
-            plan.tables[i].assignments.removeValue(forKey: guest.id)
-        }
+        plan.removeGuest(guest.id)
         appState.activePlan = plan
         HapticEngine.medium()
         Task { try? await appState.database.savePlanData(plan: plan) }

@@ -35,25 +35,29 @@ final class PDFExportService {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
         return renderer.pdfData { context in
             // ── PAGE 1: Floor plan overview ──
-            context.beginPage()
             var ctx = context.cgContext
-            drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
+            for room in plan.splitByRoom() {
+                context.beginPage()
+                ctx = context.cgContext
+                drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
 
-            let floorTop: CGFloat = margin + 90
-            let floorRect = CGRect(x: margin, y: floorTop,
-                                   width: pageWidth - margin * 2,
-                                   height: pageHeight * 0.55)
-            let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
-            ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
-            ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
-            ctx.setLineWidth(0.7)
-            ctx.addPath(cardPath.cgPath)
-            ctx.drawPath(using: .fillStroke)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: plan)
+                let floorTop: CGFloat = margin + 90
+                let floorRect = CGRect(x: margin, y: floorTop,
+                                       width: pageWidth - margin * 2,
+                                       height: pageHeight * 0.55)
+                let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
+                ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
+                ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
+                ctx.setLineWidth(0.7)
+                ctx.addPath(cardPath.cgPath)
+                ctx.drawPath(using: .fillStroke)
+                CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: room.plan)
+                drawRoomName(room.name, in: ctx, above: floorRect)
 
-            drawStatsRow(ctx: ctx, plan: plan, pageWidth: pageWidth, y: floorRect.maxY + 24)
-            drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
-            if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+                drawStatsRow(ctx: ctx, plan: plan, pageWidth: pageWidth, y: floorRect.maxY + 24)
+                drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
+                if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+            }
 
             // ── PAGE 2+: Seating Assignments — 2-col card grid ──
             let cardWidth = (pageWidth - margin * 3) / 2
@@ -125,34 +129,38 @@ final class PDFExportService {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
         return renderer.pdfData { context in
             // ── PAGE 1: Floor plan overview ──
-            context.beginPage()
             var ctx = context.cgContext
-            drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
-            let floorRect = CGRect(x: margin, y: margin + 90,
-                                   width: pageWidth - margin * 2,
-                                   height: pageHeight - margin * 2 - 130)
-            let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
-            ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
-            ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
-            ctx.setLineWidth(0.7)
-            ctx.addPath(cardPath.cgPath)
-            ctx.drawPath(using: .fillStroke)
-            // Seat numbers on the overview — cross-references with the
-            // numbered dots on the per-table pages (web parity, Jovita's ask)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: plan,
-                                            showSeatNumbers: true)
+            for room in plan.splitByRoom() {
+                context.beginPage()
+                ctx = context.cgContext
+                drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
+                let floorRect = CGRect(x: margin, y: margin + 90,
+                                       width: pageWidth - margin * 2,
+                                       height: pageHeight - margin * 2 - 130)
+                let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
+                ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
+                ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
+                ctx.setLineWidth(0.7)
+                ctx.addPath(cardPath.cgPath)
+                ctx.drawPath(using: .fillStroke)
+                // Seat numbers on the overview — cross-references with the
+                // numbered dots on the per-table pages (web parity, Jovita's ask)
+                CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: room.plan,
+                                                showSeatNumbers: true)
+                drawRoomName(room.name, in: ctx, above: floorRect)
 
-            // Footnote about seat numbering — matches web's planner PDF
-            let noteAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.italicSystemFont(ofSize: 8),
-                .foregroundColor: warmColor,
-            ]
-            let note = NSString(string: "Seat 1 is always the top-most position (12 o'clock) on each round table. Table detail on following pages.")
-            note.draw(at: CGPoint(x: margin, y: floorRect.maxY + 8),
-                      withAttributes: noteAttrs)
+                // Footnote about seat numbering — matches web's planner PDF
+                let noteAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.italicSystemFont(ofSize: 8),
+                    .foregroundColor: warmColor,
+                ]
+                let note = NSString(string: "Seat 1 is always the top-most position (12 o'clock) on each round table. Table detail on following pages.")
+                note.draw(at: CGPoint(x: margin, y: floorRect.maxY + 8),
+                          withAttributes: noteAttrs)
 
-            drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
-            if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+                drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
+                if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+            }
 
             // ── PAGE 2+: Planner cards ──
             let cardWidth = (pageWidth - margin * 3) / 2
@@ -989,6 +997,13 @@ final class PDFExportService {
         }
     }
 
+    private static func drawRoomName(_ name: String?, in ctx: CGContext, above rect: CGRect) {
+        guard let name else { return }
+        NSString(string: name).draw(at: CGPoint(x: rect.minX + 10, y: rect.minY + 8), withAttributes: [
+            .font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: warmColor,
+        ])
+    }
+
     // MARK: - Floor Plan Image
     //
     // 1080×1080 share-card built around the actual floor plan as the
@@ -1115,7 +1130,8 @@ final class PDFExportService {
                                    y: headerY + 16,
                                    width: size.width - 64,
                                    height: size.height - bottomStripHeight - (headerY + 16) - 16)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: drawRect, plan: plan,
+            let activeRoom = plan.splitByRoom().first { $0.plan.activeRoomId == plan.activeRoomId }?.plan ?? plan
+            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: drawRect, plan: activeRoom,
                                              showGuestNames: showGuestNames)
 
             // Bottom strip: stats + tiny brand line. Single 14pt row,

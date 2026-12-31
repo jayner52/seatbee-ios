@@ -82,4 +82,34 @@ struct GuestImportExportTests {
         let rows = ExportData.canvaTableRows(p)
         #expect(rows.count == 3 && rows[2][2] == "Guest 11" && rows[2][4] == "" && rows[2].count == 12)
     }
+
+    @Test func deletingLeavesNothingBehind() throws {
+        var p = try plan(#"""
+        {"guests":[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"}],
+         "tables":[{"id":"t1","name":"T1","type":"round","seats":4},{"id":"t2","name":"T2","type":"round","seats":4}],
+         "assignments":{"a":"t1"},"parties":[{"id":"p","name":"P","guestIds":["a","b","c"]}],
+         "groups":[{"id":"g","members":["a","b"]}],
+         "rules":[{"id":"1","type":"must_not","guests":["a","b"],"weight":100,"hard":true,"enabled":true},
+                  {"id":"2","type":"must_table","guests":["a","b"],"tableId":"t2","weight":100,"hard":true,"enabled":true},
+                  {"id":"3","type":"must_together","guests":["a","b","c"],"partyId":"p","weight":100,"hard":true,"enabled":true},
+                  {"id":"4","type":"category_together","guests":[],"weight":50,"hard":false,"enabled":true}]}
+        """#)
+        p.removeGuest("a")
+        #expect(p.rules.map(\.id) == ["2", "3", "4"] && p.rules[0].guests == ["b"] && p.rules[1].guests == ["b", "c"])
+        #expect(p.rawParties?[0]["guestIds"]?.value as? [String] == ["b", "c"] && p.tables[0].assignments.isEmpty)
+        p.removeTable("t2")
+        #expect(p.rules.map(\.id) == ["3", "4"] && p.tables.count == 1)
+    }
+
+    @Test func eachRoomPrintsItsOwnTables() throws {
+        let p = try plan(#"""
+        {"event":{"roomShape":"rect","roomWidth":1200,"roomHeight":900},
+         "tables":[{"id":"t1","name":"T1","type":"round","seats":4,"roomId":"r1"},{"id":"t2","name":"T2","type":"round","seats":4,"roomId":"r2"},{"id":"t3","name":"T3","type":"round","seats":4}],
+         "rooms":[{"id":"r1","name":"Hall","roomWidth":1200},{"id":"r2","name":"Garden","roomWidth":600}],"activeRoomId":"r1"}
+        """#)
+        let rooms = p.splitByRoom()
+        #expect(rooms.map(\.name) == ["Hall", "Garden"] && rooms[1].plan.roomWidth == 600)
+        #expect(rooms.map { $0.plan.tables.map(\.id) } == [["t1", "t3"], ["t2"]])
+        #expect(PDFExportService.generatePlannerViewPDF(plan: p, opts: PDFExportOpts(), isPaid: true) != nil)
+    }
 }

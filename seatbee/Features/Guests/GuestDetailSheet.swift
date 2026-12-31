@@ -775,11 +775,7 @@ struct GuestDetailSheet: View {
     private func deleteGuest() {
         guard let guest, var plan = appState.activePlan else { return }
 
-        plan.guests.removeAll { $0.id == guest.id }
-        // Also remove any seat assignments for this guest
-        for i in plan.tables.indices {
-            plan.tables[i].assignments.removeValue(forKey: guest.id)
-        }
+        plan.removeGuest(guest.id)
 
         appState.activePlan = plan
         HapticEngine.medium()

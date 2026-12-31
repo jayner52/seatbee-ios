@@ -1394,7 +1394,7 @@ struct EditorView: View {
 
     private func deleteTableById(_ id: String) {
         guard var p = appState.activePlan else { return }
-        p.tables.removeAll { $0.id == id }
+        p.removeTable(id)
         appState.activePlan = p
         selectedTableId = nil
         HapticEngine.medium()

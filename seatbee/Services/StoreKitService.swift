@@ -1,5 +1,6 @@
 import Foundation
 import StoreKit
+import Supabase
 
 // MARK: - Product IDs
 
@@ -291,7 +292,7 @@ final class StoreKitService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         // Attach auth token
-        if let token = await AuthService().accessToken {
+        if let token = try? await SupabaseManager.shared.client.auth.session.accessToken {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
