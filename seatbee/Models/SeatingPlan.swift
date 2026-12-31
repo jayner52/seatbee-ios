@@ -54,13 +54,15 @@ struct SeatingPlan: Identifiable, Codable {
     // plan unless explicitly flagged.
     var isDemo: Bool = false
 
+    /// Which load this copy came from. Local only; see PlanSync.
+    var syncToken: String? = nil
+
     // Raw passthrough: entities iOS doesn't model but must preserve on round-trip
     var rawCategories: [[String: AnyCodable]]?
     var rawParties: [[String: AnyCodable]]?
     var rawGroups: [[String: AnyCodable]]?
     var rawFloorPlanImage: AnyCodable?
     var rawFloorPlanOpacity: Double?
-    var rawSeatOrders: [String: AnyCodable]?
     // Web's guestQR config blob ({linkToken, enabled, qrStyle, icebreakers, ...}).
     // iOS reads linkToken + enabled to render the QR; everything else round-trips
     // unchanged so web-side styling / icebreakers survive an iOS save.
@@ -617,6 +619,14 @@ extension SeatingPlan {
             }
         }
 
+        // Web's seat map: position in the list is the seat, null is empty.
+        var seatOrders: [String: AnyCodable] = [:]
+        for table in tables where !table.assignments.isEmpty {
+            var seats = [Any](repeating: NSNull(), count: max(table.seats, (table.assignments.values.max() ?? 0) + 1))
+            for (guestId, seat) in table.assignments where seat >= 0 { seats[seat] = guestId }
+            seatOrders[table.id] = AnyCodable(seats)
+        }
+
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd"
 
@@ -677,12 +687,12 @@ extension SeatingPlan {
                 )
             },
             categories: rawCategories,
-            assignments: assignmentsMap.isEmpty ? nil : assignmentsMap,
+            assignments: assignmentsMap,
             parties: rawParties,
             groups: rawGroups,
             floorPlanImage: rawFloorPlanImage,
             floorPlanOpacity: rawFloorPlanOpacity,
-            seatOrders: rawSeatOrders,
+            seatOrders: seatOrders,
             guestQR: rawGuestQR,
             includeMaybes: includeMaybes,
             rooms: rawRooms,

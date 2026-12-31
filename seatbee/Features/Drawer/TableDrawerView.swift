@@ -991,7 +991,7 @@ struct TableDrawerView: View {
 
     private func deleteTable() {
         guard var plan = appState.activePlan else { return }
-        plan.tables.removeAll { $0.id == table.id }
+        plan.removeTable(table.id)
         appState.activePlan = plan
         savePlan(plan)
         dismiss()

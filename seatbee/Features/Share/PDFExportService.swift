@@ -35,25 +35,29 @@ final class PDFExportService {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
         return renderer.pdfData { context in
             // ── PAGE 1: Floor plan overview ──
-            context.beginPage()
             var ctx = context.cgContext
-            drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
+            for room in plan.splitByRoom() {
+                context.beginPage()
+                ctx = context.cgContext
+                drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
 
-            let floorTop: CGFloat = margin + 90
-            let floorRect = CGRect(x: margin, y: floorTop,
-                                   width: pageWidth - margin * 2,
-                                   height: pageHeight * 0.55)
-            let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
-            ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
-            ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
-            ctx.setLineWidth(0.7)
-            ctx.addPath(cardPath.cgPath)
-            ctx.drawPath(using: .fillStroke)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: plan)
+                let floorTop: CGFloat = margin + 90
+                let floorRect = CGRect(x: margin, y: floorTop,
+                                       width: pageWidth - margin * 2,
+                                       height: pageHeight * 0.55)
+                let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
+                ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
+                ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
+                ctx.setLineWidth(0.7)
+                ctx.addPath(cardPath.cgPath)
+                ctx.drawPath(using: .fillStroke)
+                CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: room.plan)
+                drawRoomName(room.name, in: ctx, above: floorRect)
 
-            drawStatsRow(ctx: ctx, plan: plan, pageWidth: pageWidth, y: floorRect.maxY + 24)
-            drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
-            if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+                drawStatsRow(ctx: ctx, plan: plan, pageWidth: pageWidth, y: floorRect.maxY + 24)
+                drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
+                if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+            }
 
             // ── PAGE 2+: Seating Assignments — 2-col card grid ──
             let cardWidth = (pageWidth - margin * 3) / 2
@@ -125,34 +129,38 @@ final class PDFExportService {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
         return renderer.pdfData { context in
             // ── PAGE 1: Floor plan overview ──
-            context.beginPage()
             var ctx = context.cgContext
-            drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
-            let floorRect = CGRect(x: margin, y: margin + 90,
-                                   width: pageWidth - margin * 2,
-                                   height: pageHeight - margin * 2 - 130)
-            let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
-            ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
-            ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
-            ctx.setLineWidth(0.7)
-            ctx.addPath(cardPath.cgPath)
-            ctx.drawPath(using: .fillStroke)
-            // Seat numbers on the overview — cross-references with the
-            // numbered dots on the per-table pages (web parity, Jovita's ask)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: plan,
-                                            showSeatNumbers: true)
+            for room in plan.splitByRoom() {
+                context.beginPage()
+                ctx = context.cgContext
+                drawHeader(ctx: ctx, plan: plan, pageWidth: pageWidth, top: margin)
+                let floorRect = CGRect(x: margin, y: margin + 90,
+                                       width: pageWidth - margin * 2,
+                                       height: pageHeight - margin * 2 - 130)
+                let cardPath = UIBezierPath(roundedRect: floorRect, cornerRadius: 8)
+                ctx.setFillColor(UIColor(white: 0.99, alpha: 1).cgColor)
+                ctx.setStrokeColor(UIColor(white: 0.85, alpha: 1).cgColor)
+                ctx.setLineWidth(0.7)
+                ctx.addPath(cardPath.cgPath)
+                ctx.drawPath(using: .fillStroke)
+                // Seat numbers on the overview — cross-references with the
+                // numbered dots on the per-table pages (web parity, Jovita's ask)
+                CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: floorRect, plan: room.plan,
+                                                showSeatNumbers: true)
+                drawRoomName(room.name, in: ctx, above: floorRect)
 
-            // Footnote about seat numbering — matches web's planner PDF
-            let noteAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.italicSystemFont(ofSize: 8),
-                .foregroundColor: warmColor,
-            ]
-            let note = NSString(string: "Seat 1 is always the top-most position (12 o'clock) on each round table. Table detail on following pages.")
-            note.draw(at: CGPoint(x: margin, y: floorRect.maxY + 8),
-                      withAttributes: noteAttrs)
+                // Footnote about seat numbering — matches web's planner PDF
+                let noteAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.italicSystemFont(ofSize: 8),
+                    .foregroundColor: warmColor,
+                ]
+                let note = NSString(string: "Seat 1 is always the top-most position (12 o'clock) on each round table. Table detail on following pages.")
+                note.draw(at: CGPoint(x: margin, y: floorRect.maxY + 8),
+                          withAttributes: noteAttrs)
 
-            drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
-            if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+                drawFooter(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight, margin: margin)
+                if !isPaid { drawWatermark(ctx: ctx, pageWidth: pageWidth, pageHeight: pageHeight) }
+            }
 
             // ── PAGE 2+: Planner cards ──
             let cardWidth = (pageWidth - margin * 3) / 2
@@ -989,6 +997,13 @@ final class PDFExportService {
         }
     }
 
+    private static func drawRoomName(_ name: String?, in ctx: CGContext, above rect: CGRect) {
+        guard let name else { return }
+        NSString(string: name).draw(at: CGPoint(x: rect.minX + 10, y: rect.minY + 8), withAttributes: [
+            .font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: warmColor,
+        ])
+    }
+
     // MARK: - Floor Plan Image
     //
     // 1080×1080 share-card built around the actual floor plan as the
@@ -1115,7 +1130,8 @@ final class PDFExportService {
                                    y: headerY + 16,
                                    width: size.width - 64,
                                    height: size.height - bottomStripHeight - (headerY + 16) - 16)
-            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: drawRect, plan: plan,
+            let activeRoom = plan.splitByRoom().first { $0.plan.activeRoomId == plan.activeRoomId }?.plan ?? plan
+            CanvasPDFRenderer.drawFloorPlan(in: ctx, rect: drawRect, plan: activeRoom,
                                              showGuestNames: showGuestNames)
 
             // Bottom strip: stats + tiny brand line. Single 14pt row,
@@ -2122,7 +2138,7 @@ final class PDFExportService {
     // template a web user would use.
 
     static func shareGuestListCSV(plan: SeatingPlan) {
-        let csv = generateGuestCSV(plan: plan)
+        let csv = ExportData.csv(ExportData.guestListRows(plan))
         // Web parity (App.jsx:14429): replace any non-alphanumeric with
         // _, suffix `_guests.csv`.
         let url = writeTempFile(csv, name: "\(csvSafeName(plan.name))_guests.csv")
@@ -2130,7 +2146,7 @@ final class PDFExportService {
     }
 
     static func shareTablesCSV(plan: SeatingPlan) {
-        let csv = generateTablesCSV(plan: plan)
+        let csv = ExportData.csv(ExportData.tableSummaryRows(plan))
         let url = writeTempFile(csv, name: "\(csvSafeName(plan.name))_tables.csv")
         shareFile(url)
     }
@@ -2144,244 +2160,10 @@ final class PDFExportService {
         return result.isEmpty ? "seating" : result
     }
 
-    private static func generateGuestCSV(plan: SeatingPlan) -> String {
-        // Web parity (App.jsx expCSV ~14406). Column order, header
-        // names, value formatting, and even the always-empty Seat
-        // column all match exactly so caterers/vendors can't tell
-        // which client produced the file.
-        var seatByGuest: [String: SeatTable] = [:]
-        for table in plan.tables {
-            for guestId in table.assignments.keys {
-                seatByGuest[guestId] = table
-            }
-        }
-
-        // Resolve per-guest party member names from rawParties so the
-        // Party column matches web's `partyNames` formatting (display
-        // or first-name fallback, joined by '; ', excludes self).
-        var partyMemberNames: [String: String] = [:]
-        if let rawParties = plan.rawParties {
-            let guestById = Dictionary(uniqueKeysWithValues: plan.guests.map { ($0.id, $0) })
-            for partyDict in rawParties {
-                guard let memberIds = partyDict["guestIds"]?.value as? [String] else { continue }
-                let names = memberIds.map { id -> (gid: String, name: String) in
-                    guard let g = guestById[id] else { return (id, "") }
-                    let label = (g.display?.isEmpty == false) ? g.display!
-                        : g.name.split(separator: " ").first.map(String.init) ?? ""
-                    return (id, label)
-                }
-                for (gid, _) in names {
-                    let others = names.filter { $0.gid != gid && !$0.name.isEmpty }
-                                      .map(\.name)
-                                      .joined(separator: "; ")
-                    if !others.isEmpty { partyMemberNames[gid] = others }
-                }
-            }
-        }
-
-        let header = [
-            "Guest Name", "Display Name", "RSVP", "Table", "Seat",
-            "Meal", "Dietary", "Category", "Side", "VIP",
-            "Child", "High Chair", "Party", "Email", "Phone", "Notes"
-        ]
-        var rows: [[String]] = [header]
-        for g in plan.guests {
-            let table = seatByGuest[g.id]
-            let categoryNames = g.categories.compactMap { id -> String? in
-                guard let raw = plan.rawCategories else { return id }
-                let entry = raw.first { ($0["id"]?.value as? String) == id }
-                return (entry?["name"]?.value as? String) ?? id
-            }.joined(separator: "; ")
-
-            // Web mapping: yes→Yes, no→No, pending→Maybe, else ''
-            let rsvpLabel: String
-            switch g.rsvp {
-            case .yes:     rsvpLabel = "Yes"
-            case .no:      rsvpLabel = "No"
-            case .pending: rsvpLabel = "Maybe"
-            default:       rsvpLabel = ""
-            }
-
-            rows.append([
-                g.name,                                  // Guest Name (full)
-                g.display ?? "",                          // Display Name
-                rsvpLabel,                                // RSVP (capitalized)
-                table?.name ?? "Unassigned",              // Table
-                "",                                       // Seat (web leaves blank — App.jsx:14423)
-                g.meal ?? "",                             // Meal
-                g.dietary ?? "",                          // Dietary
-                categoryNames,                            // Category (joined; matches web's `cats`)
-                g.side.rawValue,                          // Side
-                g.vip ? "Yes" : "",                       // VIP (capital Y, matches web)
-                (g.isChild == true) ? "Yes" : "",         // Child
-                (g.highChair == true) ? "Yes" : "",       // High Chair
-                partyMemberNames[g.id] ?? "",             // Party (other member names)
-                g.email ?? "",                            // Email
-                "",                                       // Phone (iOS Guest model has no phone field)
-                g.notes ?? "",                            // Notes
-            ])
-        }
-        return csvString(rows)
-    }
-
-    /// Web parity (App.jsx getMealShort). Maps a guest's free-text
-    /// meal to a normalised short label so meal columns aggregate
-    /// cleanly. `Beef`/`Salmon`/`Chicken`/`Vegan` are the canonical
-    /// shorts; anything else falls back to the first two words.
-    private static func mealShort(_ raw: String?) -> String? {
-        guard let raw, !raw.isEmpty else { return nil }
-        let m = raw.lowercased()
-        if m.contains("beef") || m.contains("tenderloin") { return "Beef" }
-        if m.contains("salmon") || m.contains("prawn") || m.contains("fish") { return "Salmon" }
-        if m.contains("chicken") { return "Chicken" }
-        if m.contains("mushroom") || m.contains("quinoa") || m.contains("vegan") || m.contains("vegetarian") {
-            return "Vegan"
-        }
-        return raw.split(separator: " ").prefix(2).joined(separator: " ")
-    }
-
-    private static func generateTablesCSV(plan: SeatingPlan) -> String {
-        // Web parity (App.jsx expTableCSV ~14433). One column PER meal
-        // type (Beef / Chicken / Salmon / Vegan / etc.) instead of a
-        // single combined "Meal breakdown" column. Includes an
-        // (Unassigned) row for guests with no table and a TOTALS row.
-        let guestsById = Dictionary(uniqueKeysWithValues: plan.guests.map { ($0.id, $0) })
-        let assignedIds = Set(plan.tables.flatMap { $0.assignments.keys })
-
-        // Collect every meal short across SEATED guests, sorted alpha.
-        var mealSet = Set<String>()
-        for g in plan.guests where assignedIds.contains(g.id) {
-            if let s = mealShort(g.meal) { mealSet.insert(s) }
-        }
-        let mealTypes = mealSet.sorted()
-        let hasMeals = !mealTypes.isEmpty
-
-        var header = ["Table", "Type", "Capacity", "Seated"]
-        if hasMeals { header.append(contentsOf: mealTypes) }
-        header.append(contentsOf: ["Dietary Needs", "High Chairs", "Guests"])
-
-        var rows: [[String]] = [header]
-
-        var totalSeated = 0
-        var totalCapacity = 0
-        var totalHighChairs = 0
-        var totalMeals: [String: Int] = [:]
-        for m in mealTypes { totalMeals[m] = 0 }
-        var totalDietary: [String] = []
-
-        for table in plan.tables {
-            let tGuests = table.assignments.keys.compactMap { guestsById[$0] }
-            let seated = tGuests.count
-            totalSeated += seated
-            totalCapacity += table.seats
-
-            var mealCounts: [String: Int] = [:]
-            for m in mealTypes { mealCounts[m] = 0 }
-            for g in tGuests {
-                if let s = mealShort(g.meal), mealCounts[s] != nil {
-                    mealCounts[s, default: 0] += 1
-                    totalMeals[s, default: 0] += 1
-                }
-            }
-
-            let dietaryList = tGuests.compactMap { g -> String? in
-                guard let d = g.dietary, !d.isEmpty else { return nil }
-                return d
-            }
-            let dietarySummary = dietaryList.joined(separator: "; ")
-            totalDietary.append(contentsOf: dietaryList)
-
-            let highChairs = tGuests.filter { $0.highChair == true }.count
-            totalHighChairs += highChairs
-
-            // Web uses g.name (full) for the table's guest list, not
-            // displayName.
-            let names = tGuests.map { $0.name }.joined(separator: "; ")
-
-            var row: [String] = [
-                table.name,
-                table.type.rawValue,
-                String(table.seats),
-                String(seated),
-            ]
-            if hasMeals {
-                row.append(contentsOf: mealTypes.map { mealCounts[$0]! > 0 ? String(mealCounts[$0]!) : "" })
-            }
-            row.append(contentsOf: [
-                dietarySummary,
-                highChairs > 0 ? String(highChairs) : "",
-                names,
-            ])
-            rows.append(row)
-        }
-
-        // (Unassigned) row — RSVP=no guests are excluded, matching web.
-        let unassigned = plan.guests.filter {
-            !assignedIds.contains($0.id) && $0.rsvp != .no
-        }
-        if !unassigned.isEmpty {
-            var mealCounts: [String: Int] = [:]
-            for m in mealTypes { mealCounts[m] = 0 }
-            for g in unassigned {
-                if let s = mealShort(g.meal), mealCounts[s] != nil {
-                    mealCounts[s, default: 0] += 1
-                    totalMeals[s, default: 0] += 1
-                }
-            }
-            let dietaryList = unassigned.compactMap { g -> String? in
-                guard let d = g.dietary, !d.isEmpty else { return nil }
-                return d
-            }
-            let highChairs = unassigned.filter { $0.highChair == true }.count
-            totalHighChairs += highChairs
-
-            var row: [String] = ["(Unassigned)", "", "-", String(unassigned.count)]
-            if hasMeals {
-                row.append(contentsOf: mealTypes.map { mealCounts[$0]! > 0 ? String(mealCounts[$0]!) : "" })
-            }
-            row.append(contentsOf: [
-                dietaryList.joined(separator: "; "),
-                highChairs > 0 ? String(highChairs) : "",
-                unassigned.map { $0.name }.joined(separator: "; "),
-            ])
-            rows.append(row)
-        }
-
-        // Blank separator + TOTALS row.
-        rows.append([])
-        var totals: [String] = ["TOTALS", "", String(totalCapacity), String(totalSeated + unassigned.count)]
-        if hasMeals {
-            totals.append(contentsOf: mealTypes.map { String(totalMeals[$0] ?? 0) })
-        }
-        totals.append(contentsOf: [
-            "\(totalDietary.count) total",
-            totalHighChairs > 0 ? String(totalHighChairs) : "",
-            "",
-        ])
-        rows.append(totals)
-
-        return csvString(rows)
-    }
-
-    /// Web-parity CSV (App.jsx ~14425): wraps EVERY field in double
-    /// quotes (not just ones containing separators), doubles internal
-    /// quotes, joins rows with `\n` (not CRLF). Excel + Numbers parse
-    /// either format fine, but matching byte-for-byte means a vendor
-    /// can't tell which client generated the file.
-    private static func csvString(_ rows: [[String]]) -> String {
-        rows.map { row in
-            row.map { cell in
-                let escaped = cell.replacingOccurrences(of: "\"", with: "\"\"")
-                return "\"\(escaped)\""
-            }
-            .joined(separator: ",")
-        }
-        .joined(separator: "\n")
-    }
-
     private static func writeTempFile(_ contents: String, name: String) -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try? contents.write(to: url, atomically: true, encoding: .utf8)
+        // The mark tells Excel it's UTF-8; without it "José" turns to gibberish.
+        try? ("\u{FEFF}" + contents).write(to: url, atomically: true, encoding: .utf8)
         return url
     }
 

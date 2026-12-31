@@ -382,7 +382,7 @@ struct GuestsView: View {
     /// duplicates, same as web.
     private func commitPasteParsed() {
         guard var plan = appState.activePlan, !pasteParsed.isEmpty else { return }
-        plan.guests.append(contentsOf: pasteParsed)
+        plan.addImported(pasteParsed)
         appState.activePlan = plan
         let snap = plan
         Task { try? await appState.database.savePlanData(plan: snap) }
@@ -968,10 +968,7 @@ struct GuestsView: View {
 
     private func deleteGuest(_ guest: Guest) {
         guard var plan = appState.activePlan else { return }
-        plan.guests.removeAll { $0.id == guest.id }
-        for i in plan.tables.indices {
-            plan.tables[i].assignments.removeValue(forKey: guest.id)
-        }
+        plan.removeGuest(guest.id)
         appState.activePlan = plan
         HapticEngine.medium()
         Task { try? await appState.database.savePlanData(plan: plan) }
@@ -1014,7 +1011,7 @@ struct GuestsView: View {
         case Self.filterAll:
             break
         case Self.filterUnseated:
-            result = result.filter { assignedTable(for: $0) == nil }
+            result = result.filter { $0.rsvp != .no && assignedTable(for: $0) == nil }
         case Self.filterDietary:
             result = result.filter { g in
                 (g.dietaryTags?.isEmpty == false) ||
@@ -1063,7 +1060,7 @@ struct GuestsView: View {
     private var unseatedCount: Int {
         guard let plan else { return 0 }
         let seated = Set(plan.tables.flatMap { $0.assignments.keys })
-        return plan.guests.filter { !seated.contains($0.id) }.count
+        return plan.guests.filter { $0.rsvp != .no && !seated.contains($0.id) }.count
     }
 
     private var rsvpCount: Int {

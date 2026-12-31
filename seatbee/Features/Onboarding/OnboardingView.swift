@@ -566,7 +566,7 @@ struct OnboardingView: View {
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 14, weight: .semibold))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Upload CSV or Excel")
+                        Text("Upload CSV")
                             .font(SBFont.bodySemibold)
                         Text("Joy, Zola, The Knot, Eventbrite, generic CSV")
                             .font(SBFont.caption)
@@ -1400,7 +1400,7 @@ struct OnboardingView: View {
         }
         defer { url.stopAccessingSecurityScopedResource() }
         do {
-            let text = try String(contentsOf: url, encoding: .utf8)
+            let text = try GuestCSVParser.readText(from: url)
             let result = GuestCSVParser.parse(text)
             if let err = result.error {
                 csvImportError = err
@@ -1416,7 +1416,7 @@ struct OnboardingView: View {
                 expectedGuests = max(expectedGuests, result.guests.count)
             }
         } catch {
-            csvImportError = "Couldn't read file: \(error.localizedDescription)"
+            csvImportError = error.localizedDescription
         }
     }
 
@@ -1470,6 +1470,7 @@ struct OnboardingView: View {
                 plan.hasSweetheartTable = eventType == .wedding && includeSweetheartTable
                 plan.rules = buildInitialRules(coupleAutoGuests: coupleAutoGuests)
                 plan.rawCategories = defaultCategoriesAsRaw(for: eventType)
+                plan.linkImported(Set(detectedGuests.map(\.id)))
                 if let img = floorPlanImage,
                    let png = img.pngData() {
                     let b64 = png.base64EncodedString()

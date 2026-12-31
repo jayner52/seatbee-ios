@@ -3,8 +3,12 @@ import Supabase
 
 final class DatabaseService {
     private var client: SupabaseClient { SupabaseManager.shared.client }
+    private(set) lazy var sync = PlanSync(remote: self)
 
     // MARK: - Analytics
+
+    /// One per launch. The table refuses rows without it.
+    private static let analyticsSession = "ios-" + UUID().uuidString
 
     private struct PaywallEventInsert: Encodable {
         struct EventData: Encodable {
@@ -12,6 +16,7 @@ final class DatabaseService {
             let trigger: String
             let tier: String
         }
+        let session_id: String
         let event_name: String
         let event_data: EventData
         let user_id: UUID?
@@ -24,6 +29,7 @@ final class DatabaseService {
     func logPaywallShown(trigger: String, tier: String) async {
         let userId = try? await client.auth.session.user.id
         let payload = PaywallEventInsert(
+            session_id: Self.analyticsSession,
             event_name: "paywall_shown",
             event_data: .init(platform: "ios", trigger: trigger, tier: tier),
             user_id: userId
@@ -34,32 +40,43 @@ final class DatabaseService {
     // MARK: - Fetch Plans
 
     func fetchPlans() async throws -> [SeatingPlan] {
-        let response: [SeatingPlanDTO] = try await client
+        let response = try await client
             .from("seating_plans")
-            .select("id, user_id, name, data, event_date, event_type, event_venue_name, seated_guest_count, tier, event_pass_expires_at, event_pass_purchased_at, created_at, updated_at, deleted_at")
+            .select(Self.planColumns)
             .is("deleted_at", value: nil as Bool?)
             .order("updated_at", ascending: false)
             .execute()
-            .value
 
-        let plans = response.map { $0.toDomain() }
-        print("[Seatbee] Fetched \(plans.count) plans")
-        for plan in plans {
-            print("[Seatbee]   '\(plan.name)': \(plan.guests.count) guests, \(plan.tables.count) tables")
+        // One at a time, so a single plan we can't read doesn't hide the rest.
+        let rows = try JSONDecoder().decode([AnyJSON].self, from: response.data)
+        let plans = rows.compactMap { row -> SeatingPlan? in
+            do { return try plan(from: row) } catch {
+                print("[Seatbee] ⚠️ Skipped a plan that couldn't be read: \(error)")
+                return nil
+            }
         }
+        if plans.isEmpty, !rows.isEmpty { throw LoadError.unreadable }
+        print("[Seatbee] Fetched \(plans.count) plans")
         return plans
     }
 
     func fetchPlan(id: String) async throws -> SeatingPlan {
-        let response: SeatingPlanDTO = try await client
-            .from("seating_plans")
-            .select("*")
-            .eq("id", value: id)
-            .single()
-            .execute()
-            .value
+        let response = try await client
+            .from("seating_plans").select(Self.planColumns).eq("id", value: id).single().execute()
+        return try plan(from: JSONDecoder().decode(AnyJSON.self, from: response.data))
+    }
 
-        return response.toDomain()
+    enum LoadError: LocalizedError {
+        case unreadable
+        var errorDescription: String? { "We couldn't open your plans. Please update Seatbee, or open them at seatbee.app." }
+    }
+
+    private static let planColumns = "id, user_id, name, data, event_date, event_type, event_venue_name, seated_guest_count, tier, event_pass_expires_at, event_pass_purchased_at, created_at, updated_at, deleted_at"
+
+    private func plan(from json: AnyJSON) throws -> SeatingPlan {
+        let dto = try JSONDecoder().decode(SeatingPlanDTO.self, from: JSONEncoder().encode(json))
+        let row = PlanRow(data: json.objectValue?["data"]?.objectValue ?? [:], updatedAt: dto.updated_at ?? "")
+        return sync.loaded(dto.toDomain(), row: row)
     }
 
     // MARK: - Create Plan
@@ -128,16 +145,9 @@ final class DatabaseService {
             last_edited_by_name: lastEditedByName
         )
 
-        let response: SeatingPlanDTO = try await client
-            .from("seating_plans")
-            .insert(payload)
-            .select()
-            .single()
-            .execute()
-            .value
-
-        print("[Seatbee] Created plan '\(name)' with id: \(response.id)")
-        return response.toDomain()
+        let response = try await client
+            .from("seating_plans").insert(payload).select().single().execute()
+        return try plan(from: JSONDecoder().decode(AnyJSON.self, from: response.data))
     }
 
     // MARK: - Save Full Plan Data (write-back)
@@ -149,55 +159,7 @@ final class DatabaseService {
         // SampleEventService re-loads the bundled state.
         if plan.isDemo { return }
 
-        let planData = plan.toPlanData()
-        let session = try await client.auth.session
-
-        // Last-editor tracking — see createPlan for context.
-        let lastEditedById = session.user.id.uuidString
-        let lastEditedByEmail = session.user.email ?? ""
-        var metaFullName: String? = nil
-        if case .string(let n) = session.user.userMetadata["full_name"], !n.isEmpty { metaFullName = n }
-        var metaName: String? = nil
-        if case .string(let n) = session.user.userMetadata["name"], !n.isEmpty { metaName = n }
-        let emailLocalPart = (session.user.email ?? "").split(separator: "@").first.map(String.init)
-        let lastEditedByName = metaFullName ?? metaName ?? emailLocalPart ?? ""
-
-        struct SavePayload: Codable {
-            let data: PlanDataDTO
-            let name: String
-            let updated_at: String
-            let seated_guest_count: Int
-            let event_venue_name: String?
-            let event_date: String?
-            let event_type: String?
-            let last_edited_by_id: String
-            let last_edited_by_email: String
-            let last_edited_by_name: String
-        }
-
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-
-        let payload = SavePayload(
-            data: planData,
-            name: plan.name,
-            updated_at: ISO8601DateFormatter().string(from: Date()),
-            seated_guest_count: plan.guests.count,
-            event_venue_name: plan.venue,
-            event_date: plan.eventDate.map { dateFormatter.string(from: $0) },
-            event_type: plan.eventType.rawValue,
-            last_edited_by_id: lastEditedById,
-            last_edited_by_email: lastEditedByEmail,
-            last_edited_by_name: lastEditedByName
-        )
-
-        try await client
-            .from("seating_plans")
-            .update(payload)
-            .eq("id", value: plan.id)
-            .execute()
-
-        print("[Seatbee] Saved plan '\(plan.name)' — \(plan.guests.count) guests, \(plan.tables.count) tables")
+        try await sync.save(plan)
     }
 
     // MARK: - Simple Updates
@@ -280,5 +242,72 @@ final class DatabaseService {
         if let date = iso.date(from: string) { return date }
         iso.formatOptions.insert(.withFractionalSeconds)
         return iso.date(from: string)
+    }
+}
+
+// MARK: - PlanRemote
+
+extension DatabaseService: PlanRemote {
+    func fetchRow(id: String) async throws -> PlanRow {
+        struct Row: Decodable { let data: JSONObject?; let updated_at: String }
+        let row: Row = try await client
+            .from("seating_plans").select("data, updated_at").eq("id", value: id).single().execute().value
+        return PlanRow(data: row.data ?? [:], updatedAt: row.updated_at)
+    }
+
+    func write(_ plan: SeatingPlan, data: JSONObject, ifStamp stamp: String) async throws -> String? {
+        let session = try await client.auth.session
+
+        // Last-editor tracking — see createPlan for context.
+        let lastEditedById = session.user.id.uuidString
+        let lastEditedByEmail = session.user.email ?? ""
+        var metaFullName: String? = nil
+        if case .string(let n) = session.user.userMetadata["full_name"], !n.isEmpty { metaFullName = n }
+        var metaName: String? = nil
+        if case .string(let n) = session.user.userMetadata["name"], !n.isEmpty { metaName = n }
+        let emailLocalPart = (session.user.email ?? "").split(separator: "@").first.map(String.init)
+        let lastEditedByName = metaFullName ?? metaName ?? emailLocalPart ?? ""
+
+        struct SavePayload: Codable {
+            let data: JSONObject
+            let name: String
+            let updated_at: String
+            let seated_guest_count: Int
+            let tables_count: Int
+            let event_venue_name: String?
+            let event_date: String?
+            let event_type: String?
+            let last_edited_by_id: String
+            let last_edited_by_email: String
+            let last_edited_by_name: String
+        }
+
+        // From the combined plan, so the columns always match the data.
+        let event = data["event"]?.objectValue ?? [:]
+        let payload = SavePayload(
+            data: data,
+            name: event["name"]?.stringValue ?? plan.name,
+            updated_at: ISO8601DateFormatter().string(from: Date()),
+            seated_guest_count: (data["guests"]?.arrayValue ?? []).count,
+            tables_count: (data["tables"]?.arrayValue ?? []).count,
+            event_venue_name: event["venue"]?.stringValue,
+            event_date: event["date"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
+            event_type: event["eventType"]?.stringValue,
+            last_edited_by_id: lastEditedById,
+            last_edited_by_email: lastEditedByEmail,
+            last_edited_by_name: lastEditedByName
+        )
+
+        struct Stamp: Decodable { let updated_at: String }
+        let written: [Stamp] = try await client
+            .from("seating_plans")
+            .update(payload)
+            .eq("id", value: plan.id)
+            // "+00:00" would reach the server as a space.
+            .eq("updated_at", value: stamp.replacingOccurrences(of: "+00:00", with: "Z"))
+            .select("updated_at")
+            .execute()
+            .value
+        return written.first?.updated_at
     }
 }

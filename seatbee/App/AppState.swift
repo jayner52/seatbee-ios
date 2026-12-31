@@ -23,10 +23,14 @@ final class AppState {
                 suppressNextHistorySnapshot = false
                 return
             }
-            // Only mutations to the SAME plan generate undo entries.
-            // Plan-switch and initial-load are not user mutations.
-            if let old = oldValue, let new = activePlan, old.id == new.id {
+            // Only mutations to the SAME copy generate undo entries. Another
+            // plan, or a newer copy from the server, starts a fresh history:
+            // undoing past it would bring back the wrong plan or drop
+            // somebody else's edits.
+            if let old = oldValue, let new = activePlan, old.id == new.id, old.syncToken == new.syncToken {
                 undoManager.pushState(old)
+            } else {
+                undoManager.clear()
             }
         }
     }
@@ -55,6 +59,8 @@ final class AppState {
     let database = DatabaseService()
     let ai = AIService()
     let seat = SeatService()
+    /// One for the whole app: purchases can arrive with the upgrade screen closed.
+    let storeKit = StoreKitService()
     let undoManager = SBUndoManager()
 
     // Subscription state (2026-05-28 pricing migration). Source of truth is
@@ -93,15 +99,45 @@ final class AppState {
     // Session-only: app restart wipes it (next run re-fetches).
     var lastGenInsight: (planId: String, result: AIService.ConflictResult)?
 
+    init() {
+        database.sync.onRemoteChange = { [weak self] planId in
+            guard let self, self.activePlan?.id == planId else { return }
+            Task { await self.refreshActivePlan() }
+        }
+    }
+
+    func clearSession() {
+        activePlan = nil
+        undoManager.clear()
+        database.sync.reset()
+        userSubscription = nil
+        subscriptionLastFetched = nil
+        lastGenResult = nil
+        lastGenInsight = nil
+        hasShownGuestSoftWarning = false
+        selectedTab = .plans
+    }
+
+    /// Back in the foreground: store anything still waiting, then pick up
+    /// edits made elsewhere in the meantime.
+    func resume() async {
+        guard auth.isAuthenticated else { return }
+        database.sync.retryNow()
+        if activePlan?.isDemo == false { await refreshActivePlan() }
+        await refreshSubscription()
+    }
+
     /// Re-fetch the active plan from Supabase so tier/expiry
     /// columns reflect server-side changes (e.g. after an IAP).
     func refreshActivePlan() async {
         guard let plan = activePlan else { return }
         do {
-            // Server refresh isn't a user mutation — don't pollute the
-            // undo stack with it.
-            suppressNextHistorySnapshot = true
-            activePlan = try await database.fetchPlan(id: plan.id)
+            let fresh = try await database.fetchPlan(id: plan.id)
+            // The user may have moved on, or edited, while this loaded.
+            guard activePlan?.id == plan.id, !database.sync.hasUnsaved(plan.id) else { return }
+            // Same copy as before: not a user mutation, keep undo as it is.
+            suppressNextHistorySnapshot = fresh.syncToken == activePlan?.syncToken
+            activePlan = fresh
             print("[AppState] refreshActivePlan OK — tier: \(activePlan?.tier ?? "nil")")
         } catch {
             print("[AppState] refreshActivePlan error: \(error.localizedDescription)")
@@ -119,6 +155,7 @@ final class AppState {
         }
         loadingSubscription = true
         defer { loadingSubscription = false }
+        await storeKit.recordUnfinished()
         do {
             userSubscription = try await database.fetchUserSubscription()
             subscriptionLastFetched = Date()

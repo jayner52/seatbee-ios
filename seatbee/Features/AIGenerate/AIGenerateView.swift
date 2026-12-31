@@ -484,6 +484,8 @@ struct AIGenerateView: View {
             let totalSeats = plan.tables.reduce(0) { $0 + $1.seats }
             let attendingCount = plan.guests.filter { $0.rsvp != .no }.count
             let seatedCount = plan.tables.reduce(0) { $0 + $1.assignments.count }
+            // Seats nobody will need, even once everyone waiting is seated.
+            let spareSeats = max(0, totalSeats - max(seatedCount, attendingCount))
             let emptySeats = max(0, totalSeats - seatedCount)
             let emptyPercent = totalSeats > 0
                 ? Int((Double(emptySeats) / Double(totalSeats) * 100).rounded())
@@ -502,8 +504,8 @@ struct AIGenerateView: View {
                     ],
                     footnote: "Add more tables or increase seats per table."
                 )
-            } else if emptyPercent > 40 && totalSeats > 0 {
-                let extraTables = max(1, Int((Double(emptySeats) / 8).rounded(.up)))
+            } else if totalSeats > 0 && Double(spareSeats) / Double(totalSeats) > 0.4 {
+                let extraTables = max(1, spareSeats / max(1, totalSeats / max(1, plan.tables.count)))
                 capacityCard(
                     accent: Color.sbGoldDk,
                     icon: "exclamationmark.triangle",
@@ -1149,7 +1151,9 @@ struct AIGenerateView: View {
             let result = try await appState.seat.generateSeating(plan: plan)
             plan.applyGeneratedSeating(result)
             appState.activePlan = plan
-            try await appState.database.savePlanData(plan: plan)
+            // A failed save is kept, retried and shown by PlanSync; the seating is fine.
+            let generated = plan
+            Task { try? await appState.database.savePlanData(plan: generated) }
             lastResult = result
             appState.lastGenResult = (planId: plan.id, result: result)
             fellBackToRoundRobin = result.fallback ?? false

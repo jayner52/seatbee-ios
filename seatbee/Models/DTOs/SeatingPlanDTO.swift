@@ -48,20 +48,24 @@ struct SeatingPlanDTO: Codable {
         for guest in (d?.guests ?? []) {
             guard let assignment = assignmentMap[guest.id],
                   let tableId = assignment.tableId, !tableId.isEmpty else { continue }
-            entriesByTable[tableId, default: []].append((guest.id, assignment.seatIndex))
+            // Web keeps the seat in seatOrders[tableId][seat]. Older iOS saves
+            // kept it on the assignment itself.
+            let order = d?.seatOrders?[tableId]?.value as? [Any]
+            let seat = order?.firstIndex { ($0 as? String) == guest.id }
+            entriesByTable[tableId, default: []].append((guest.id, seat ?? assignment.seatIndex))
         }
 
         for (tableId, entries) in entriesByTable {
             guard let tableIndex = domainTables.firstIndex(where: { $0.id == tableId }) else { continue }
             var usedSeats = Set<Int>()
             for entry in entries {
-                if let idx = entry.seatIndex {
+                if let idx = entry.seatIndex, !usedSeats.contains(idx) {
                     domainTables[tableIndex].assignments[entry.guestId] = idx
                     usedSeats.insert(idx)
                 }
             }
             var nextFree = 0
-            for entry in entries where entry.seatIndex == nil {
+            for entry in entries where domainTables[tableIndex].assignments[entry.guestId] == nil {
                 while usedSeats.contains(nextFree) { nextFree += 1 }
                 domainTables[tableIndex].assignments[entry.guestId] = nextFree
                 usedSeats.insert(nextFree)
@@ -102,7 +106,6 @@ struct SeatingPlanDTO: Codable {
             rawGroups: d?.groups,
             rawFloorPlanImage: d?.floorPlanImage,
             rawFloorPlanOpacity: d?.floorPlanOpacity,
-            rawSeatOrders: d?.seatOrders,
             rawGuestQR: d?.guestQR,
             rawRooms: d?.rooms,
             activeRoomId: d?.activeRoomId
@@ -134,7 +137,7 @@ struct PlanDataDTO: Codable {
     let groups: [[String: AnyCodable]]?      // raw passthrough
     let floorPlanImage: AnyCodable?          // raw passthrough (can be string URL or null)
     let floorPlanOpacity: Double?
-    let seatOrders: [String: AnyCodable]?    // raw passthrough
+    let seatOrders: [String: AnyCodable]?    // tableId → [guestId or null], index = seat
     let guestQR: AnyCodable?                 // raw passthrough — see SeatingPlan.guestQR* helpers
     // Web parity (App.jsx:3899): top-level boolean controlling whether
     // unconfirmed/maybe guests are pulled into seating + exports.
