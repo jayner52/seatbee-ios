@@ -22,6 +22,8 @@ struct RoomSetupSheet: View {
     @State private var importError: String?
     @State private var showTraceSheet = false
     @State private var workingPoints: [RoomPoint]? = nil
+    /// Room size in pixels when `workingPoints` was traced.
+    @State private var tracedSize: CGSize = .zero
 
     // Web parity: 8 preset shapes. iOS lays them out in a 4×2 grid.
     // Icons are SF Symbols approximations — exact glyphs differ from web SVG
@@ -411,6 +413,7 @@ struct RoomSetupSheet: View {
             floorPlanImage: floorPlanImage
         ) { newPoints, newFlipH, newFlipV in
             workingPoints = newPoints
+            tracedSize = CGSize(width: widthPx, height: heightPx)
             flipH = newFlipH
             flipV = newFlipV
             selectedShape = "custom"
@@ -492,38 +495,28 @@ struct RoomSetupSheet: View {
         let factor = RoomScale.factor(for: unit)
 
         // Convert user-entered ft/m to pixels before persisting (web parity).
-        let widthPx = (Double(roomWidth) ?? 0) * factor
-        let heightPx = (Double(roomHeight) ?? 0) * factor
-        plan.roomWidth = widthPx > 0 ? widthPx : plan.roomWidth
-        plan.roomHeight = heightPx > 0 ? heightPx : plan.roomHeight
+        // The fields show whole feet or metres, so an untouched field keeps
+        // the saved size: 49.6 ft must not become 50 ft just by tapping Apply.
+        func pixels(_ text: String, saved: Double?) -> Double {
+            let oldFactor = RoomScale.factor(for: plan.measurementUnit)
+            if let saved, factor == oldFactor, text == String(format: "%.0f", saved / factor) { return saved }
+            let entered = (Double(text) ?? 0) * factor
+            return entered > 0 ? entered : (saved ?? 0)
+        }
+        let widthPx = pixels(roomWidth, saved: plan.roomWidth)
+        let heightPx = pixels(roomHeight, saved: plan.roomHeight)
+
+        plan.resizeRoom(shape: selectedShape, width: widthPx, height: heightPx)
         plan.measurementUnit = unit
 
-        // Regenerate customRoomPoints from the preset whenever EITHER the
-        // shape OR the dimensions changed — otherwise tapping a Quick Preset
-        // (e.g. Small 50×35ft) updated roomWidth/roomHeight but kept the
-        // old polygon, leaving the canvas rendering the previous room
-        // size. Custom shape preserves whatever points the user traced.
-        // Trace-sheet output (workingPoints) overrides everything.
-        let previousShape = appState.activePlan?.roomShape
-        let previousW = appState.activePlan?.roomWidth ?? -1
-        let previousH = appState.activePlan?.roomHeight ?? -1
-        let shapeChanged = selectedShape != previousShape
-        let dimsChanged = abs((plan.roomWidth ?? 0) - previousW) > 1
-                       || abs((plan.roomHeight ?? 0) - previousH) > 1
-
-        plan.roomShape = selectedShape
+        // A fresh trace overrides the outline. Stretch it if the size was
+        // edited after tracing.
         if let traced = workingPoints {
-            plan.customRoomPoints = traced
-        } else if selectedShape != "custom" &&
-                  (shapeChanged || dimsChanged || plan.customRoomPoints == nil) {
-            if let w = plan.roomWidth, let h = plan.roomHeight, w > 0, h > 0 {
-                plan.customRoomPoints = RoomShapePresets.defaultPoints(
-                    shape: selectedShape, width: w, height: h
-                )
-            }
+            plan.customRoomPoints = tracedSize.width > 0 && tracedSize.height > 0 && widthPx > 0 && heightPx > 0
+                && (abs(widthPx - tracedSize.width) > factor || abs(heightPx - tracedSize.height) > factor)
+                ? RoomResize.scale(traced, x: widthPx / tracedSize.width, y: heightPx / tracedSize.height)
+                : traced
         }
-        // (else: selectedShape == "custom" with no traced override → preserve
-        // the user's existing custom polygon as-is.)
 
         // Flip flags persist (web parity — Trace canvas Flip H/V buttons).
         // Canvas reads these in its roomBezierPath() to mirror the rendered
