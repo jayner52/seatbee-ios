@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Natural-language AI rules — iOS port of web's "Describe your rules" box
-/// on the Rules tab (src/App.jsx:13699-13760 + src/lib/ai.js parseRulesFromText).
+/// on the Rules tab (src/lib/ai.js parseRulesFromText + src/lib/nlRules.js).
 ///
 /// Flow: type wishes → AI drafts structured rules → review checklist (uncheck
-/// any) + "Couldn't add" reasons for unmatched wishes → confirm appends to
-/// plan.rules and saves. All rule VALUES mirror web's validateProposed exactly
+/// any) + "Couldn't add" reasons for unmatched wishes → confirm writes rules,
+/// parties and groups, then saves. All VALUES mirror web's nlRules.js exactly
 /// (see AIService.validateProposedRules) — rules persist to the shared plan
 /// JSONB, so shape/value parity with web is load-bearing (PARITY.md).
 struct NLRulesSheet: View {
@@ -250,15 +250,16 @@ struct NLRulesSheet: View {
                     objectIds: Set(plan.objects.map(\.id)),
                     categoryIds: Set(canonicalCategories.map(\.id))
                 )
+                let couldntAdd = result.skipped + validated.dropped
                 await MainActor.run {
-                    if validated.isEmpty && result.skipped.isEmpty {
+                    if validated.rules.isEmpty && couldntAdd.isEmpty {
                         // Web copy, verbatim.
                         errorMessage = "Couldn't turn that into rules — try naming specific guests, e.g. \"keep Bob and Sue apart\"."
                         phase = .input
                     } else {
-                        proposed = validated
-                        picked = Set(validated.map(\.id))
-                        skipped = result.skipped
+                        proposed = validated.rules
+                        picked = Set(validated.rules.map(\.id))
+                        skipped = couldntAdd
                         phase = .review
                     }
                 }
@@ -286,7 +287,7 @@ struct NLRulesSheet: View {
         guard var plan = appState.activePlan else { return }
         let toAdd = proposed.filter { picked.contains($0.id) }
         guard !toAdd.isEmpty else { return }
-        plan.rules.append(contentsOf: toAdd)
+        AIService.applyProposedRules(toAdd, to: &plan)
         // didSet on activePlan pushes the undo snapshot automatically —
         // do NOT push again here (RulesView mutation pattern).
         appState.activePlan = plan
@@ -317,6 +318,10 @@ struct NLRulesSheet: View {
         switch rule.type {
         case .mustTogether, .preferTogether:
             return names(rule.guests) + " — together"
+        case AIService.createPartyType:
+            return names(rule.guests) + " — party"
+        case .seatAdjacent:
+            return names(rule.guests) + " — next to each other"
         case .mustNot:
             if let a = rule.sideA, let b = rule.sideB, !a.isEmpty, !b.isEmpty {
                 return names(a) + " vs " + names(b) + " — keep apart"
@@ -348,6 +353,8 @@ struct NLRulesSheet: View {
         case .nearTable: return "Seat Near Table"
         case .nearObject: return "Near Venue Element"
         case .categoryTogether: return "Category Together"
+        case AIService.createPartyType: return "New Party"
+        case .seatAdjacent: return "Seat Next to Each Other"
         default: return type.rawValue
         }
     }
@@ -361,6 +368,8 @@ struct NLRulesSheet: View {
         case .nearTable: return "arrow.right.arrow.left"
         case .nearObject: return "scope"
         case .categoryTogether: return "tag"
+        case AIService.createPartyType: return "person.3.fill"
+        case .seatAdjacent: return "heart.fill"
         default: return "questionmark.circle"
         }
     }
@@ -369,7 +378,7 @@ struct NLRulesSheet: View {
         switch type {
         case .mustTogether, .preferTogether: return .sbSage
         case .mustNot: return .sbError
-        case .mustTable: return .sbGold
+        case .mustTable, AIService.createPartyType: return .sbGold
         default: return .sbBlush
         }
     }

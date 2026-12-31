@@ -747,6 +747,7 @@ struct PartiesSheet: View {
         for i in p.guests.indices where selectedGuestIds.contains(p.guests[i].id) {
             p.guests[i].party = finalName
         }
+        p.syncPartyRules(linking: id)
 
         appState.activePlan = p
         cancelCreate()
@@ -770,6 +771,7 @@ struct PartiesSheet: View {
         for i in p.guests.indices where memberIds.contains(p.guests[i].id) {
             p.guests[i].party = trimmed
         }
+        p.syncPartyRules()
         appState.activePlan = p
         editingPartyId = nil
         HapticEngine.medium()
@@ -792,6 +794,7 @@ struct PartiesSheet: View {
         for i in p.guests.indices where addToPartySelected.contains(p.guests[i].id) {
             p.guests[i].party = partyName
         }
+        p.syncPartyRules(linking: partyId)
         appState.activePlan = p
         addingToPartyId = nil
         addToPartySelected.removeAll()
@@ -811,6 +814,7 @@ struct PartiesSheet: View {
         for i in p.guests.indices where p.guests[i].id == guestId {
             p.guests[i].party = nil
         }
+        p.syncPartyRules()
         appState.activePlan = p
         HapticEngine.medium()
         Task { try? await appState.database.savePlanData(plan: p) }
@@ -825,6 +829,9 @@ struct PartiesSheet: View {
         }
         raw.removeAll { ($0["id"]?.value as? String) == id }
         p.rawParties = raw
+        // Its linked rule goes too, or the guests stay locked together by a
+        // rule no screen shows. Same as RulesView.deleteParty and web.
+        p.rules.removeAll { $0.partyId == id }
         for i in p.guests.indices where memberIds.contains(p.guests[i].id) {
             p.guests[i].party = nil
         }

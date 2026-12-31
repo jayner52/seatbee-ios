@@ -337,8 +337,8 @@ final class AIService {
 
     // MARK: - Natural-Language Rules (web parity)
     //
-    // Mirrors web parseRulesFromText (src/lib/ai.js:1404) + validateProposed
-    // (src/App.jsx:13679). The system prompt is copied VERBATIM from web for
+    // Mirrors web parseRulesFromText (src/lib/ai.js) + validateProposedRules /
+    // applyProposedRules (src/lib/nlRules.js). The system prompt is copied VERBATIM from web for
     // behavioural identity — if the web prompt changes, change it here too
     // (PARITY.md notes this pairing). Rules produced here persist to the
     // shared seating_plans.data JSONB, so every field value must match what
@@ -412,14 +412,16 @@ final class AIService {
         func js<T: Encodable>(_ v: T) -> String {
             (try? JSONEncoder().encode(v)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         }
-        // Prompt text below is verbatim from web src/lib/ai.js:1404.
+        // Prompt text below is verbatim from web src/lib/ai.js parseRulesFromText.
         let systemPrompt = #"""
 You convert a wedding host's plain-English seating wishes into structured seating RULES.
 You are given the guests, tables, venue elements, and categories with their IDs. Output ONLY valid JSON — an object of the form {"rules": [...], "skipped": [...]}. No prose, no markdown fences. "rules" is the array of rule objects you created. "skipped" is an array of short strings, ONE FOR EACH wish you could NOT turn into a rule (e.g. a name that isn't in the guest list), each briefly saying why — e.g. "joe at table 3 — no guest named 'Joe' in the list".
 
 Rule types (use these exact strings):
-- "must_together": guests MUST sit at the same table. Fields: guests:[guestId]. ("must be together", "always sit with")
+- "create_party": group guests as a named household/travel unit who always sit together. Fields: guests:[guestId]. Use when the host says "are a party", "are a couple", "are together", "travel together", "are a family unit", or otherwise names them as a unit rather than expressing a preference. This is stronger than must_together — it registers them as a permanent group. hard:true, weight:100.
+- "must_together": guests MUST sit at the same table. Fields: guests:[guestId]. ("must be together", "always sit with") Use when the host explicitly requests they be at the same table but doesn't say they "are a party/couple/unit".
 - "prefer_together": try to seat together (soft). Fields: guests:[guestId]. ("would be nice", "try to", "together" without "must")
+- "seat_adjacent": exactly 2 guests should sit NEXT TO each other (adjacent seats at the same table). Fields: guests:[guestId] (exactly 2). ("next to", "beside", "side by side", "next to each other")
 - "must_not": two sets must NOT share a table. Fields: sideA:[guestId], sideB:[guestId]. ("keep apart", "away from", "don't seat with", "exes", "not near")
 - "must_table": force guests to a specific table. Fields: guests:[guestId], tableId. ("put X at [table name]", "seat X at the head table")
 - "near_table": seat guests physically near a table (soft). Fields: guests:[guestId], tableId.
@@ -427,7 +429,7 @@ Rule types (use these exact strings):
 - "category_together": keep everyone in a category together (soft). Fields: categoryId.
 
 Every rule also includes:
-- "hard": boolean — true ONLY for firm "must"/"never"; false for soft "prefer/try/near/would like".
+- "hard": boolean — true ONLY for firm "must"/"never"/create_party; false for soft "prefer/try/near/would like".
 - "weight": integer 0-100 — hard rules use 100; soft: nice-to-have ~50, important ~75.
 - "desc": a short human label, e.g. "Grandma near the entrance".
 
@@ -435,6 +437,7 @@ Strict rules:
 - Only use IDs that appear in the lists below. Match names case-insensitively; a unique first name maps to that guest. Names may be a single word, a nickname, or a relationship label (e.g. "Grandma", "Uncle Bob", "Mom") — still match them to the guest whose name equals that, case-insensitively.
 - If you cannot confidently match a person/table/element/category, OMIT that rule AND add a line to "skipped" explaining why. Never invent an ID.
 - Prefer must_not with sideA/sideB for any "keep apart" wish.
+- seat_adjacent requires exactly 2 guests — if more than 2 are named, use prefer_together instead.
 - Return {"rules": [], "skipped": [...]} if nothing maps — but STILL list every unmatched wish in "skipped".
 
 GUESTS: \#(js(context.guests))
@@ -485,20 +488,29 @@ CATEGORIES: \#(js(context.categories))
         return ParsedRulesResult(rules: [], skipped: [])
     }
 
-    /// Mirrors web validateProposed (src/App.jsx:13679). Never trust model IDs.
+    /// The model's word for "register these guests as a party". It is an
+    /// instruction, never a stored rule type: applyProposedRules turns it into
+    /// a party plus its linked must_together rule.
+    static let createPartyType = SeatingRule.RuleType.unknown("create_party")
+
+    /// Mirrors web validateProposedRules (src/lib/nlRules.js). Never trust
+    /// model IDs. `dropped` explains each wish we couldn't use, so nothing the
+    /// host typed disappears silently.
     static func validateProposedRules(
         _ proposed: [ProposedRuleDTO],
         guestIds: Set<String>,
         tableIds: Set<String>,
         objectIds: Set<String>,
         categoryIds: Set<String>
-    ) -> [SeatingRule] {
-        func okG(_ arr: [String]?) -> [String] {
-            (arr ?? []).filter { guestIds.contains($0) }
+    ) -> (rules: [SeatingRule], dropped: [String]) {
+        func known(_ arr: [String]?) -> [String] {
+            var seen = Set<String>()
+            return (arr ?? []).filter { guestIds.contains($0) && seen.insert($0).inserted }
         }
         var out: [SeatingRule] = []
+        var dropped: [String] = []
         for r in proposed {
-            let type = SeatingRule.RuleType.parse(r.type)
+            let type = r.type == "create_party" ? createPartyType : SeatingRule.RuleType.parse(r.type)
             let hard = r.hard ?? false
             let weight = max(0, min(100, r.weight ?? (hard ? 100 : 60)))
             let desc = String((r.desc ?? "").prefix(80))
@@ -521,46 +533,135 @@ CATEGORIES: \#(js(context.categories))
                     partyId: nil, groupId: nil
                 )
             }
+            let g = known(r.guests)
+            var rule: SeatingRule?
             switch type {
-            case .mustTogether, .preferTogether:
-                let g = okG(r.guests)
-                if g.count >= 2 { out.append(base(type, guests: g)) }
+            case createPartyType:
+                if g.count >= 2 { rule = base(type, guests: g, forceHard: true) }
+            case .mustTogether:
+                if g.count >= 2 { rule = base(type, guests: g, forceHard: true) }
+            case .preferTogether:
+                if g.count >= 2 { rule = base(type, guests: g, forceHard: false) }
+            case .seatAdjacent:
+                // Only a pair can sit next to each other; web softens bigger groups too.
+                if g.count == 2 { rule = base(type, guests: g) }
+                else if g.count > 2 { rule = base(.preferTogether, guests: g, forceHard: false) }
             case .mustNot:
-                let a = okG(r.sideA), b = okG(r.sideB)
+                let a = known(r.sideA)
+                let b = known(r.sideB).filter { !a.contains($0) }
                 if !a.isEmpty && !b.isEmpty {
                     // Web parity: sideA + sideB + combined flat guests array.
-                    out.append(base(type, guests: a + b, sideA: a, sideB: b))
-                } else {
-                    let flat = okG(r.guests)
-                    if flat.count >= 2 { out.append(base(type, guests: flat)) }
+                    rule = base(type, guests: a + b, sideA: a, sideB: b)
+                } else if g.count >= 2 {
+                    rule = base(type, guests: g)
                 }
             case .mustTable:
-                let g = okG(r.guests)
+                // Web forces hard:true weight:100 for explicit table pins.
                 if !g.isEmpty, let t = r.tableId, tableIds.contains(t) {
-                    // Web forces hard:true weight:100 for explicit table pins.
-                    out.append(base(type, guests: g, tableId: t, forceHard: true))
+                    rule = base(type, guests: g, tableId: t, forceHard: true)
                 }
             case .nearTable:
-                let g = okG(r.guests)
                 if !g.isEmpty, let t = r.tableId, tableIds.contains(t) {
-                    out.append(base(type, guests: g, tableId: t))
+                    rule = base(type, guests: g, tableId: t)
                 }
             case .nearObject:
-                let g = okG(r.guests)
                 if !g.isEmpty, let o = r.objectId, objectIds.contains(o) {
-                    out.append(base(type, guests: g, objectId: o))
+                    rule = base(type, guests: g, objectId: o)
                 }
             case .categoryTogether:
                 if let c = r.categoryId, categoryIds.contains(c) {
                     // guests: [] — matches iOS category rules today; web omits
                     // the field entirely and both shapes round-trip.
-                    out.append(base(type, guests: [], categoryId: c))
+                    rule = base(type, guests: [], categoryId: c)
                 }
             default:
-                continue // unknown / auto-only types are dropped, same as web
+                break // unknown / auto-only types are dropped, same as web
+            }
+            if let rule {
+                out.append(rule)
+            } else {
+                dropped.append("\(desc.isEmpty ? "One wish" : desc): couldn't match it to your guests or tables")
             }
         }
-        return out
+        return (out, dropped)
+    }
+
+    /// Mirrors web applyProposedRules (src/lib/nlRules.js): writes accepted
+    /// rules into the plan, creating the party or group each one needs.
+    static func applyProposedRules(_ accepted: [SeatingRule], to plan: inout SeatingPlan) {
+        func ids(_ entry: [String: AnyCodable], _ key: String) -> [String] {
+            (entry[key]?.value as? [String])
+                ?? (entry[key]?.value as? [Any])?.compactMap { $0 as? String } ?? []
+        }
+        func partyId(_ entry: [String: AnyCodable]) -> String { (entry["id"]?.value as? String) ?? "" }
+
+        for rule in accepted {
+            switch rule.type {
+            case createPartyType:
+                // A guest belongs to one party, so an overlapping party is
+                // absorbed whole: "Bob and Sue are a couple" must not cut Sue
+                // off from her kids.
+                var parties = plan.rawParties ?? []
+                let absorbed = parties.filter { !Set(ids($0, "guestIds")).isDisjoint(with: rule.guests) }
+                let absorbedIds = Set(absorbed.map(partyId))
+                var members = rule.guests
+                for id in absorbed.flatMap({ ids($0, "guestIds") }) where !members.contains(id) { members.append(id) }
+
+                var entry = absorbed.first ?? ["priority": AnyCodable(100), "color": AnyCodable("#C9A961")]
+                let id = absorbed.first.map(partyId) ?? UUID().uuidString
+                let firstNames = members.map { m in
+                    let shown = plan.guests.first { $0.id == m }?.displayName ?? "?"
+                    return shown.split(separator: " ").first.map(String.init) ?? shown
+                }
+                let unchanged = absorbed.first.map { ids($0, "guestIds").count == members.count } ?? false
+                let name = (unchanged ? entry["name"]?.value as? String : nil) ?? firstNames.joined(separator: " & ")
+                entry["id"] = AnyCodable(id)
+                entry["name"] = AnyCodable(name)
+                entry["guestIds"] = AnyCodable(members)
+                parties.removeAll { absorbedIds.contains(partyId($0)) }
+                parties.append(entry)
+                plan.rawParties = parties
+
+                for i in plan.guests.indices where members.contains(plan.guests[i].id) {
+                    plan.guests[i].party = id // same value AddPartySheet writes
+                }
+                // Groups can hold party IDs; repoint any that were merged away.
+                if var groups = plan.rawGroups {
+                    for i in groups.indices {
+                        let old = ids(groups[i], "members")
+                        guard old.contains(where: { absorbedIds.contains($0) && $0 != id }) else { continue }
+                        var seen = Set<String>()
+                        let new = old.map { absorbedIds.contains($0) ? id : $0 }.filter { seen.insert($0).inserted }
+                        groups[i]["members"] = AnyCodable(new)
+                    }
+                    plan.rawGroups = groups
+                }
+                plan.rules.removeAll { $0.partyId.map(absorbedIds.contains) ?? false }
+                plan.rules.append(SeatingRule(
+                    id: UUID().uuidString, type: .mustTogether, guests: members,
+                    weight: 100, hard: true, enabled: true,
+                    desc: name, auto: true, source: "party", partyId: id
+                ))
+            case .mustTogether, .preferTogether:
+                // Web's Seat Together section lists groups, not rules, so a
+                // rule without a group is invisible there.
+                let groupId = UUID().uuidString
+                let desc = rule.desc ?? ""
+                plan.rawGroups = (plan.rawGroups ?? []) + [[
+                    "id": AnyCodable(groupId),
+                    "name": AnyCodable(desc.isEmpty ? "Group" : desc),
+                    "members": AnyCodable(rule.guests),
+                    "priority": AnyCodable(rule.weight),
+                    "fallbackGroupId": AnyCodable(NSNull()),
+                    "color": AnyCodable("#9CAF88"),
+                ]]
+                var linked = rule
+                linked.groupId = groupId
+                plan.rules.append(linked)
+            default:
+                plan.rules.append(rule)
+            }
+        }
     }
 
     enum AIError: LocalizedError {

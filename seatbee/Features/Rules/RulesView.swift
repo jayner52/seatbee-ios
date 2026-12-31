@@ -51,11 +51,9 @@ struct RulesView: View {
         let matches: (SeatingRule) -> Bool
     }
 
-    // Web's Rules tab shows 6 user-managed sections (plus Parties, which
-    // is a separate concept tracked under PR B). iOS mirrors those 6 in
-    // the same order. Auto-synthesized types (vip_priority, side_together,
-    // and seat_adjacent — created at onboarding time) are intentionally
-    // hidden, matching web's behavior.
+    // Web's Rules tab shows 7 user-managed sections plus Parties, mirrored
+    // here in the same order. Auto-synthesized types (vip_priority,
+    // side_together) are intentionally hidden, matching web's behavior.
     private var sectionDefs: [RuleSectionDef] {
         [
             RuleSectionDef(id: "seat-together", title: "Seat Together",
@@ -68,6 +66,10 @@ struct RulesView: View {
                     if case .preferTogether = r.type { return true }
                     return false
                 }),
+            RuleSectionDef(id: "seat-adjacent", title: "Next to Each Other",
+                icon: "heart.fill", color: .sbBlush,
+                createType: .seatAdjacent,
+                matches: { r in if case .seatAdjacent = r.type { return true }; return false }),
             RuleSectionDef(id: "keep-apart", title: "Keep Apart",
                 icon: "arrow.left.and.right", color: .sbError,
                 createType: .mustNot,
@@ -344,13 +346,15 @@ struct RulesView: View {
         guard var plan = appState.activePlan else { return }
         // 1) Remove the party entry from rawParties
         var parties = plan.rawParties ?? []
+        let partyName = parties.first { ($0["id"]?.value as? String) == partyId }?["name"]?.value as? String ?? partyId
         parties.removeAll { ($0["id"]?.value as? String) == partyId }
         plan.rawParties = parties.isEmpty ? nil : parties
         // 2) Remove any rules linked to this party
         plan.rules.removeAll { $0.partyId == partyId }
         // 3) Clear guest.party for the members (web sets partyId nil; iOS uses guest.party)
         for i in plan.guests.indices where guestIds.contains(plan.guests[i].id) {
-            if plan.guests[i].party == partyId { plan.guests[i].party = nil }
+            // Holds the party's ID or its name, depending on the screen that set it.
+            if plan.guests[i].party == partyId || plan.guests[i].party == partyName { plan.guests[i].party = nil }
         }
         appState.activePlan = plan
         HapticEngine.medium()
@@ -545,7 +549,7 @@ struct RulesView: View {
             let name = canonicalCategories.first(where: { $0.id == rule.categoryId })?.name
             return name.map { "\($0) seated together" } ?? "Category seated together"
         case .seatAdjacent:
-            return "Seat adjacent"
+            return "Next to each other"
         default:
             // Manual rules with a custom description ("Bride's coworkers
             // seated together") read better than the generic type label.
@@ -771,6 +775,8 @@ struct AddRuleSheet: View {
                         nearVenueForm
                     case .categoryTogether:
                         categoryRuleForm
+                    case .seatAdjacent:
+                        guestPickerSection
                     default:
                         Text("This rule type is not authored on iOS.")
                             .font(SBFont.body)
@@ -1245,7 +1251,7 @@ struct AddRuleSheet: View {
         case .nearTable: return "Near Table"
         case .nearObject: return "Near Venue"
         case .categoryTogether: return "Category Rule"
-        case .seatAdjacent: return "Seat Adjacent"
+        case .seatAdjacent: return "Next to Each Other"
         case .vipPriority: return "VIP Priority"
         case .sideTogether: return "Same Side Together"
         case .unknown(let raw): return "Unknown (\(raw))"
@@ -1267,7 +1273,7 @@ struct AddRuleSheet: View {
         case .categoryTogether:
             return "Try to keep guests in this category at the same table"
         case .seatAdjacent:
-            return "Couples: sit literally next to each other"
+            return "Pick 2 guests to sit side by side"
         case .vipPriority:
             return "Auto-applied to all VIP guests"
         case .sideTogether:
@@ -1439,6 +1445,27 @@ struct AddRuleSheet: View {
                 enabled: true,
                 categoryId: catId, objectId: nil, sideValue: nil,
                 desc: "\(catName) together at \(Int(weight))%",
+                auto: nil, source: "manual",
+                partyId: nil, groupId: nil
+            )
+            Self.upsert(rule: rule, into: &plan)
+
+        case .seatAdjacent:
+            // Web parity (createSeatAdjacentRule): hard, weight 100. An edited
+            // rule keeps its own strength, since the form doesn't show it.
+            let names = selectedGuestIds.compactMap { id in
+                guests.first(where: { $0.id == id })?.displayName
+            }.joined(separator: " & ")
+            let rule = SeatingRule(
+                id: ruleId,
+                type: .seatAdjacent,
+                guests: Array(selectedGuestIds),
+                tableId: nil,
+                weight: editingRule?.weight ?? 100,
+                hard: editingRule?.hard ?? true,
+                enabled: true,
+                categoryId: nil, objectId: nil, sideValue: nil,
+                desc: "\(names) — next to each other",
                 auto: nil, source: "manual",
                 partyId: nil, groupId: nil
             )

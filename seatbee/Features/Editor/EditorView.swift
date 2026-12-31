@@ -1178,7 +1178,7 @@ struct EditorView: View {
         // rejects them), so showing them in the quick-assign column makes
         // taps look broken. Matches GuestPickerSheet.unseatedGuests.
         return plan.guests
-            .filter { !assignedIds.contains($0.id) && $0.rsvp != .no }
+            .filter { !assignedIds.contains($0.id) && plan.canOfferSeat(to: $0) }
             .sorted { ($0.name ?? "").localizedCaseInsensitiveCompare($1.name ?? "") == .orderedAscending }
     }
 
@@ -1261,10 +1261,7 @@ struct EditorView: View {
     /// seat call uses (web App.jsx:13092, iOS SeatService): drop
     /// declined; pending/unknown only count when includeMaybes is on.
     private func isAttending(_ g: Guest) -> Bool {
-        if g.rsvp == .no { return false }
-        let includeMaybes = plan?.includeMaybes ?? true
-        if includeMaybes { return true }
-        return g.rsvp == .yes
+        plan?.canOfferSeat(to: g) ?? false
     }
 
     /// Attending guests currently assigned to a seat — drives the
