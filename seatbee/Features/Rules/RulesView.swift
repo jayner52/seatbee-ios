@@ -346,13 +346,15 @@ struct RulesView: View {
         guard var plan = appState.activePlan else { return }
         // 1) Remove the party entry from rawParties
         var parties = plan.rawParties ?? []
+        let partyName = parties.first { ($0["id"]?.value as? String) == partyId }?["name"]?.value as? String ?? partyId
         parties.removeAll { ($0["id"]?.value as? String) == partyId }
         plan.rawParties = parties.isEmpty ? nil : parties
         // 2) Remove any rules linked to this party
         plan.rules.removeAll { $0.partyId == partyId }
         // 3) Clear guest.party for the members (web sets partyId nil; iOS uses guest.party)
         for i in plan.guests.indices where guestIds.contains(plan.guests[i].id) {
-            if plan.guests[i].party == partyId { plan.guests[i].party = nil }
+            // Holds the party's ID or its name, depending on the screen that set it.
+            if plan.guests[i].party == partyId || plan.guests[i].party == partyName { plan.guests[i].party = nil }
         }
         appState.activePlan = plan
         HapticEngine.medium()

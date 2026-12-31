@@ -581,6 +581,7 @@ struct GuestDetailSheet: View {
         for i in p.guests.indices where p.guests[i].id == gid {
             p.guests[i].party = partyName
         }
+        p.syncPartyRules(linking: partyId)
         appState.activePlan = p
         showPartyPicker = false
         HapticEngine.success()
@@ -599,6 +600,7 @@ struct GuestDetailSheet: View {
         for i in p.guests.indices where p.guests[i].id == gid {
             p.guests[i].party = nil
         }
+        p.syncPartyRules()
         appState.activePlan = p
         HapticEngine.medium()
         Task { try? await appState.database.savePlanData(plan: p) }

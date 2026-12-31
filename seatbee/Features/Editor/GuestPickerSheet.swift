@@ -14,7 +14,7 @@ struct GuestPickerSheet: View {
         // as seating candidates — they've explicitly declined and
         // shouldn't fill a chair someone else needs.
         let filtered = guests.filter {
-            !seatedIds.contains($0.id) && $0.rsvp != .no
+            !seatedIds.contains($0.id) && (appState.activePlan?.canOfferSeat(to: $0) ?? ($0.rsvp != .no))
         }
         if searchText.isEmpty { return filtered }
         return filtered.filter { $0.displayName.localizedCaseInsensitiveContains(searchText) }
